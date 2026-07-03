@@ -1,48 +1,59 @@
 <template>
   <div class="avatar-carousel" @click="next">
     <Transition name="fade" mode="out-in">
-      <img :key="currentIndex" :src="currentSrc" :alt="alt" class="avatar-image" @error="handleImageError" />
+      <img :key="currentSrc" :src="currentSrc" :alt="alt" class="avatar-image" @error="handleImageError" />
     </Transition>
-    <!-- 指示器（圆点） -->
-    <div v-if="images.length > 1" class="indicators">
-      <span v-for="(_, i) in images" :key="i" class="dot" :class="{ active: i === currentIndex }" />
+    <div v-if="availableImages.length > 1" class="indicators">
+      <span v-for="(_, i) in availableImages" :key="i" class="dot" :class="{ active: i === currentIndex }" />
     </div>
-    <!-- 切换提示（可选的） -->
-    <div class="hint" v-if="images.length > 1">点击切换</div>
+    <div class="hint" v-if="availableImages.length > 1">点击切换</div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 
 const props = defineProps<{
-  images: string[]           // 头像图片 URL 列表
+  images: string[]
   alt?: string
-  interval?: number          // 自动轮播间隔（毫秒），默认 5000
+  interval?: number
 }>()
 
 const currentIndex = ref(0)
 let timer: ReturnType<typeof setInterval> | null = null
+const failedImages = ref<Set<string>>(new Set())
 
-const currentSrc = computed(() => {
-  return props.images[currentIndex.value] || props.images[0]
+const availableImages = computed(() => {
+  return props.images.filter(img => !failedImages.value.has(img))
 })
 
-// 下一张
+const currentSrc = computed(() => {
+  const available = availableImages.value
+  if (available.length === 0) return '/default-avatar.png'
+  return available[currentIndex.value] || available[0]
+})
+
+watch(availableImages, (newAvailable) => {
+  if (newAvailable.length === 0) return
+  if (currentIndex.value >= newAvailable.length) {
+    currentIndex.value = 0
+  }
+})
+
 const next = () => {
-  if (props.images.length <= 1) return
-  currentIndex.value = (currentIndex.value + 1) % props.images.length
+  const available = availableImages.value
+  if (available.length <= 1) return
+  currentIndex.value = (currentIndex.value + 1) % available.length
 }
 
-// 处理图片加载失败（显示默认占位）
 const handleImageError = (e: Event) => {
   const img = e.target as HTMLImageElement
-  img.src = '/default-avatar.png'
+  failedImages.value.add(img.src)
 }
 
-// 自动轮播
 const startAutoPlay = () => {
-  if (props.images.length <= 1 || props.interval === 0) return
+  const available = availableImages.value
+  if (available.length <= 1 || props.interval === 0) return
   timer = setInterval(next, props.interval || 5000)
 }
 
@@ -53,13 +64,8 @@ const stopAutoPlay = () => {
   }
 }
 
-onMounted(() => {
-  startAutoPlay()
-})
-
-onUnmounted(() => {
-  stopAutoPlay()
-})
+onMounted(() => startAutoPlay())
+onUnmounted(() => stopAutoPlay())
 </script>
 
 <style scoped>
@@ -81,7 +87,6 @@ onUnmounted(() => {
   display: block;
 }
 
-/* 淡入淡出过渡 */
 .fade-enter-active,
 .fade-leave-active {
   transition: opacity 0.6s ease;
@@ -92,7 +97,6 @@ onUnmounted(() => {
   opacity: 0;
 }
 
-/* 指示器圆点 */
 .indicators {
   position: absolute;
   bottom: -6px;

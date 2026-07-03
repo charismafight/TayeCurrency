@@ -85,38 +85,6 @@ Content-Type: application/x-www-form-urlencoded
 
 Date=2026-07-01T00:00:00Z&StarCount=1&Reason=主动完成常规作业&Type=Gain&UserId=Taye
 
-
-### ========================================
-### 批量测试（连续触发多个成就）
-### ========================================
-
-### 15. 批量 - 听写大师（连续5次）
-POST {{host}}/api/StarRecords
-Content-Type: application/x-www-form-urlencoded
-
-Date=2026-07-01T00:00:00Z&StarCount=2&Reason=听写A+甲+&Type=Gain&UserId=Taye
-
-POST {{host}}/api/StarRecords
-Content-Type: application/x-www-form-urlencoded
-
-Date=2026-07-01T00:00:00Z&StarCount=2&Reason=听写A+甲+&Type=Gain&UserId=Taye
-
-POST {{host}}/api/StarRecords
-Content-Type: application/x-www-form-urlencoded
-
-Date=2026-07-01T00:00:00Z&StarCount=2&Reason=听写A+甲+&Type=Gain&UserId=Taye
-
-POST {{host}}/api/StarRecords
-Content-Type: application/x-www-form-urlencoded
-
-Date=2026-07-01T00:00:00Z&StarCount=2&Reason=听写A+甲+&Type=Gain&UserId=Taye
-
-POST {{host}}/api/StarRecords
-Content-Type: application/x-www-form-urlencoded
-
-Date=2026-07-01T00:00:00Z&StarCount=2&Reason=听写A+甲+&Type=Gain&UserId=Taye
-
-
 ### ========================================
 ### 查询验证
 ### ========================================
@@ -134,10 +102,6 @@ GET {{host}}/api/StarRecords/paged?page=1&pageSize=20&userId=Taye
 ### ========================================
 ### 重置成就（测试用）
 ### ========================================
-
-### 19. 重置玩家成就进度
-DELETE {{host}}/api/Achievement/reset?userId=Taye
-
 
 ### ========================================
 ### 消费类（不触发成就）
@@ -183,3 +147,18 @@ POST {{host}}/api/StarRecords
 Content-Type: application/x-www-form-urlencoded
 
 Date=2026-07-01T00:00:00Z&StarCount=-12&Reason=老师反馈在学校违规违纪行为&Type=Punish&UserId=Taye
+
+### 测试 profile - 默认时区（从系统获取）
+GET {{host}}/api/Dashboard/profile?userId=Taye
+
+### 测试 profile - 指定时区（东八区）
+GET {{host}}/api/Dashboard/profile?userId=Taye
+X-Timezone: Asia/Shanghai
+
+### 测试 profile - 指定时区（美国东部）
+GET {{host}}/api/Dashboard/profile?userId=Taye
+X-Timezone: America/New_York
+
+### 测试 profile - 指定时区（UTC）
+GET {{host}}/api/Dashboard/profile?userId=Taye
+X-Timezone: UTC

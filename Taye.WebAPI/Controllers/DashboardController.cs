@@ -21,19 +21,22 @@ public class DashboardController : ControllerBase
     private readonly IReasonTemplateService _reasonTemplateService;
     private readonly ILevelConfigService _levelConfigService;
     private readonly ITaskService _taskService;
+    private readonly ITimeZoneService _timeZoneService;
 
     public DashboardController(
         AppDbContext context,
         ILogger<DashboardController> logger,
         IReasonTemplateService reasonTemplateService,
         ILevelConfigService levelConfigService,
-        ITaskService taskService)
+        ITaskService taskService,
+        ITimeZoneService timeZoneService)
     {
         _context = context;
         _logger = logger;
         _reasonTemplateService = reasonTemplateService;
         _levelConfigService = levelConfigService;
         _taskService = taskService;
+        _timeZoneService = timeZoneService;
     }
 
     /// <summary>
@@ -46,9 +49,8 @@ public class DashboardController : ControllerBase
     {
         try
         {
-            var today = DateTime.UtcNow.Date;
-            var startOfWeek = today.AddDays(-(int)today.DayOfWeek + 1);
-            if (startOfWeek > today) startOfWeek = startOfWeek.AddDays(-7);
+            var todayUtcStart = _timeZoneService.GetTodayUtcStart();
+            var startOfWeekUtc = _timeZoneService.GetWeekStartUtc();
 
             var query = _context.StarRecords.AsQueryable();
 
@@ -65,23 +67,23 @@ public class DashboardController : ControllerBase
                 .Where(r => !r.IsDeleted)
                 .SumAsync(r => r.StarCount);
 
-            // 昨日余额（昨天的数据）
+            // 昨日余额（东八区今天之前的所有记录）
             var yesterdayBalance = await query
-                .Where(r => !r.IsDeleted && r.Date.UtcDateTime < today)
+                .Where(r => !r.IsDeleted && r.Date.UtcDateTime < todayUtcStart)
                 .SumAsync(r => r.StarCount);
 
             // 本周获得
             var weeklyEarned = await query
-                .Where(r => !r.IsDeleted && r.Date.UtcDateTime >= startOfWeek && r.StarCount > 0)
+                .Where(r => !r.IsDeleted && r.Date.UtcDateTime >= startOfWeekUtc && r.StarCount > 0)
                 .SumAsync(r => r.StarCount);
 
             // 本周消费（取绝对值）
             var weeklySpent = await query
-                .Where(r => !r.IsDeleted && r.Date.UtcDateTime >= startOfWeek && r.StarCount < 0)
+                .Where(r => !r.IsDeleted && r.Date.UtcDateTime >= startOfWeekUtc && r.StarCount < 0)
                 .SumAsync(r => -r.StarCount);
 
             var weeklyPunished = await query
-                .Where(r => !r.IsDeleted && r.Date.UtcDateTime >= startOfWeek && r.Type == "Punish")
+                .Where(r => !r.IsDeleted && r.Date.UtcDateTime >= startOfWeekUtc && r.Type == "Punish")
                 .SumAsync(r => Math.Abs(r.StarCount));
 
             // 计算等级

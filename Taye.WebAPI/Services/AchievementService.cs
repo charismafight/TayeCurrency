@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Taye.Shared.Entities;
 using Taye.Shared.DTOs;
 using Taye.WebAPI.Data;
+using Taye.WebAPI.Services;
 
 namespace Taye.WebAPI.Services;
 
@@ -10,16 +11,18 @@ public class AchievementService : IAchievementService
 {
     private readonly AppDbContext _context;
     private readonly ILogger<AchievementService> _logger;
+    private readonly ITimeZoneService _timeZoneService;
 
-    JsonSerializerOptions options = new JsonSerializerOptions
+    private static readonly JsonSerializerOptions _jsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
     };
 
-    public AchievementService(AppDbContext context, ILogger<AchievementService> logger)
+    public AchievementService(AppDbContext context, ILogger<AchievementService> logger, ITimeZoneService timeZoneService)
     {
         _context = context;
         _logger = logger;
+        _timeZoneService = timeZoneService;
     }
 
     public async Task<List<AchievementDto>> GetPlayerAchievementsAsync(string? userId = null)
@@ -38,15 +41,11 @@ public class AchievementService : IAchievementService
 
         foreach (var def in definitions)
         {
-            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, options) ?? new();
+            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _jsonOptions) ?? new();
             var player = playerAchievements.GetValueOrDefault(def.AchievementId);
 
             var currentCount = player?.CurrentCount ?? 0;
             var unlockedIndex = player?.LastMilestoneIndex ?? -1;
-
-            var unlockedMilestones = milestones
-                .Where((m, i) => i <= unlockedIndex)
-                .ToList();
 
             var nextMilestone = unlockedIndex + 1 < milestones.Count
                 ? milestones[unlockedIndex + 1]
@@ -68,7 +67,6 @@ public class AchievementService : IAchievementService
             });
         }
 
-        // 隐藏成就不返回
         return result.Where(a => !a.IsHidden).ToList();
     }
 
@@ -103,16 +101,14 @@ public class AchievementService : IAchievementService
             player.CurrentCount++;
             player.UpdatedAt = DateTimeOffset.UtcNow;
 
-            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, options) ?? new();
+            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _jsonOptions) ?? new();
             var nextIndex = player.LastMilestoneIndex + 1;
 
             if (nextIndex < milestones.Count && player.CurrentCount >= milestones[nextIndex].Count)
             {
-                // 解锁里程碑
                 player.LastMilestoneIndex = nextIndex;
                 var milestone = milestones[nextIndex];
 
-                // 发放奖励
                 var bonusRecord = new StarRecord
                 {
                     Date = DateTimeOffset.UtcNow,
@@ -147,12 +143,12 @@ public class AchievementService : IAchievementService
 
             if (alreadyUnlocked) continue;
 
-            var triggerConfig = JsonSerializer.Deserialize<Dictionary<string, object>>(def.TriggerConfig ?? "{}", options);
+            var triggerConfig = JsonSerializer.Deserialize<Dictionary<string, object>>(def.TriggerConfig ?? "{}", _jsonOptions);
             var isTriggered = await EvaluateHiddenTrigger(def.AchievementId, triggerConfig, effectiveUserId);
 
             if (isTriggered)
             {
-                var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, options) ?? new();
+                var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _jsonOptions) ?? new();
                 if (milestones.Count == 0) continue;
 
                 var player = new PlayerAchievement
@@ -199,9 +195,9 @@ public class AchievementService : IAchievementService
 
     private async Task<bool> CheckEarlyBird(string userId)
     {
-        // 连续 3 天 21:30 前上床
-        var today = DateTimeOffset.UtcNow.UtcDateTime.Date;
-        var threeDaysAgo = today.AddDays(-3);
+        // 连续 3 天 21:30 前上床（基于用户时区）
+        var todayUtcStart = _timeZoneService.GetTodayUtcStart();
+        var threeDaysAgo = todayUtcStart.AddDays(-3);
 
         var records = await _context.StarRecords
             .Where(r => r.UserId == userId
@@ -227,13 +223,13 @@ public class AchievementService : IAchievementService
 
     private async Task<bool> CheckSelfDiscipline(string userId)
     {
-        // 本周每日任务全部完成 ≥ 5 天
-        var today = DateTimeOffset.UtcNow.Date;
-        var startOfWeek = today.AddDays(-(int)today.DayOfWeek + 1);
+        // 本周每日任务全部完成 ≥ 5 天（基于用户时区）
+        var startOfWeekUtc = _timeZoneService.GetWeekStartUtc();
+
         var completions = await _context.TaskCompletions
             .Where(t => t.UserId == userId
                 && t.PeriodType == "Daily"
-                && t.PeriodKey.CompareTo(startOfWeek.ToString("yyyy-MM-dd")) >= 0
+                && t.PeriodKey.CompareTo(startOfWeekUtc.ToString("yyyy-MM-dd")) >= 0
                 && t.IsCompleted)
             .CountAsync();
         return completions >= 5;
