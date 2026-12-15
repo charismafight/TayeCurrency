@@ -11,9 +11,17 @@ public class FileUploadService : IFileUploadService
     private readonly IWebHostEnvironment _environment;
     private readonly ILogger<FileUploadService> _logger;
 
-    // 允许的图片格式
-    private readonly string[] _allowedExtensions = { ".jpg", ".jpeg", ".png", ".gif", ".bmp" };
-    private readonly long _maxFileSize = 5 * 1024 * 1024; // 5MB
+    // 允许的图片格式：扩展名 + 文件头签名双重校验
+    private static readonly Dictionary<string, byte[][]> AllowedSignatures = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [".jpg"] = new[] { new byte[] { 0xFF, 0xD8, 0xFF } },
+        [".jpeg"] = new[] { new byte[] { 0xFF, 0xD8, 0xFF } },
+        [".png"] = new[] { new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A } },
+        [".gif"] = new[] { new byte[] { 0x47, 0x49, 0x46, 0x38, 0x37, 0x61 }, new byte[] { 0x47, 0x49, 0x46, 0x38, 0x39, 0x61 } },
+        [".bmp"] = new[] { new byte[] { 0x42, 0x4D } },
+    };
+
+    private const long MaxFileSize = 5 * 1024 * 1024; // 5MB
 
     public FileUploadService(IWebHostEnvironment environment, ILogger<FileUploadService> logger)
     {
@@ -26,43 +34,57 @@ public class FileUploadService : IFileUploadService
         if (file == null || file.Length == 0)
             return null;
 
-        // 验证文件大小
-        if (file.Length > _maxFileSize)
+        if (file.Length > MaxFileSize)
         {
             _logger.LogWarning("文件太大: {Size} bytes", file.Length);
-            throw new InvalidOperationException($"文件大小不能超过 {_maxFileSize / 1024 / 1024}MB");
+            throw new InvalidOperationException($"文件大小不能超过 {MaxFileSize / 1024 / 1024}MB");
         }
 
-        // 验证文件扩展名
-        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
-        if (!_allowedExtensions.Contains(extension))
+        var extension = Path.GetExtension(Path.GetFileName(file.FileName)).ToLowerInvariant();
+        if (!AllowedSignatures.ContainsKey(extension))
         {
             _logger.LogWarning("不支持的文件格式: {Extension}", extension);
-            throw new InvalidOperationException($"不支持的文件格式，仅支持: {string.Join(", ", _allowedExtensions)}");
+            throw new InvalidOperationException($"不支持的文件格式，仅支持: {string.Join(", ", AllowedSignatures.Keys)}");
         }
 
         try
         {
-            // 创建上传目录
-            var uploadPath = Path.Combine(_environment.WebRootPath ?? "wwwroot", subFolder);
-            if (!Directory.Exists(uploadPath))
+            await using var source = file.OpenReadStream();
+            if (!await HasValidSignatureAsync(source, extension))
             {
-                Directory.CreateDirectory(uploadPath);
+                _logger.LogWarning("文件内容与扩展名不匹配: {FileName}", file.FileName);
+                throw new InvalidOperationException("文件内容不是有效的图片");
             }
 
-            // 生成唯一文件名
+            if (source.CanSeek)
+            {
+                source.Position = 0;
+            }
+
+            var webRoot = GetWebRootFullPath();
+            var uploadPath = Path.GetFullPath(Path.Combine(webRoot, subFolder));
+            if (!IsInsideRoot(uploadPath, webRoot) || string.Equals(uploadPath, webRoot, StringComparisonForPath))
+            {
+                throw new InvalidOperationException("非法的上传目录");
+            }
+
+            Directory.CreateDirectory(uploadPath);
+
             var fileName = $"{DateTime.UtcNow:yyyyMMddHHmmssfff}_{Guid.NewGuid():N}{extension}";
             var filePath = Path.Combine(uploadPath, fileName);
-            var relativePath = Path.Combine(subFolder, fileName).Replace("\\", "/");
+            var relativePath = $"{subFolder.Trim('/').Trim('\\').Replace('\\', '/')}/{fileName}";
 
-            // 保存文件
-            using (var stream = new FileStream(filePath, FileMode.Create))
+            await using (var target = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                await file.CopyToAsync(stream);
+                await source.CopyToAsync(target);
             }
 
             _logger.LogInformation("图片保存成功: {Path}", relativePath);
             return relativePath;
+        }
+        catch (InvalidOperationException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -73,12 +95,19 @@ public class FileUploadService : IFileUploadService
 
     public void DeleteImage(string imagePath)
     {
-        if (string.IsNullOrEmpty(imagePath))
+        if (string.IsNullOrWhiteSpace(imagePath))
             return;
 
         try
         {
-            var fullPath = Path.Combine(_environment.WebRootPath ?? "wwwroot", imagePath);
+            var webRoot = GetWebRootFullPath();
+            var fullPath = Path.GetFullPath(Path.Combine(webRoot, imagePath));
+            if (!IsInsideRoot(fullPath, webRoot))
+            {
+                _logger.LogWarning("拒绝删除 wwwroot 之外的图片: {Path}", imagePath);
+                return;
+            }
+
             if (File.Exists(fullPath))
             {
                 File.Delete(fullPath);
@@ -89,5 +118,33 @@ public class FileUploadService : IFileUploadService
         {
             _logger.LogError(ex, "删除图片失败: {Path}", imagePath);
         }
+    }
+
+    private string GetWebRootFullPath()
+        => Path.GetFullPath(_environment.WebRootPath ?? Path.Combine(AppContext.BaseDirectory, "wwwroot"));
+
+    private static StringComparison StringComparisonForPath
+        => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static bool IsInsideRoot(string fullPath, string rootPath)
+    {
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootPath));
+        var normalizedFull = Path.GetFullPath(fullPath);
+        return normalizedFull.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparisonForPath);
+    }
+
+    private static async Task<bool> HasValidSignatureAsync(Stream stream, string extension)
+    {
+        var header = new byte[8];
+        var read = await stream.ReadAsync(header.AsMemory(0, header.Length));
+        if (read == 0) return false;
+
+        foreach (var signature in AllowedSignatures[extension])
+        {
+            if (read >= signature.Length && header.AsSpan(0, signature.Length).SequenceEqual(signature))
+                return true;
+        }
+
+        return false;
     }
 }
