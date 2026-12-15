@@ -9,6 +9,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Taye.WebAPI", "Taye.WebAPI\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Taye.MAUI", "Taye.MAUI\Taye.MAUI.csproj", "{FD09C9A2-1CA6-41BF-B9D6-0241FA57D684}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Taye.WebAPI.Tests", "Taye.WebAPI.Tests\Taye.WebAPI.Tests.csproj", "{A5E38823-E8C0-41E6-9326-ADB63CA1E4AF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,6 +30,10 @@ Global
 		{FD09C9A2-1CA6-41BF-B9D6-0241FA57D684}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
 		{FD09C9A2-1CA6-41BF-B9D6-0241FA57D684}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{FD09C9A2-1CA6-41BF-B9D6-0241FA57D684}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A5E38823-E8C0-41E6-9326-ADB63CA1E4AF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A5E38823-E8C0-41E6-9326-ADB63CA1E4AF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A5E38823-E8C0-41E6-9326-ADB63CA1E4AF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A5E38823-E8C0-41E6-9326-ADB63CA1E4AF}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
