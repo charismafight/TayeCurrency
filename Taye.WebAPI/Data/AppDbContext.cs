@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Taye.Shared.Entities;
 
 namespace Taye.WebAPI.Data;
@@ -7,10 +8,6 @@ public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
     {
-        if (Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Development")
-        {
-            Database.EnsureCreated();
-        }
     }
 
     // 数据库表映射
@@ -82,7 +79,8 @@ public class AppDbContext : DbContext
 
         modelBuilder.Entity<TaskCompletion>(entity =>
         {
-            entity.HasIndex(e => new { e.TaskId, e.PeriodKey }).IsUnique();
+            // 每日任务完成记录按用户隔离
+            entity.HasIndex(e => new { e.TaskId, e.PeriodKey, e.UserId }).IsUnique();
             entity.HasIndex(e => e.PeriodKey);
             entity.HasIndex(e => e.PeriodType);
         });
@@ -329,5 +327,29 @@ public class AppDbContext : DbContext
                 SortOrder = 103
             }
         );
+
+        // 测试环境使用 SQLite：把 DateTimeOffset 以 UTC ticks 存储，支持范围比较/排序/聚合
+        // 生产 PostgreSQL 仍使用原生 timestamptz 映射。
+        if (Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            var dtoConverter = new ValueConverter<DateTimeOffset, long>(
+                v => v.UtcTicks,
+                v => new DateTimeOffset(v, TimeSpan.Zero));
+            var nullableDtoConverter = new ValueConverter<DateTimeOffset?, long?>(
+                v => v.HasValue ? v.Value.UtcTicks : null,
+                v => v.HasValue ? new DateTimeOffset(v.Value, TimeSpan.Zero) : null);
+
+            foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(e => e.GetProperties()))
+            {
+                if (property.ClrType == typeof(DateTimeOffset))
+                {
+                    property.SetValueConverter(dtoConverter);
+                }
+                else if (property.ClrType == typeof(DateTimeOffset?))
+                {
+                    property.SetValueConverter(nullableDtoConverter);
+                }
+            }
+        }
     }
 }

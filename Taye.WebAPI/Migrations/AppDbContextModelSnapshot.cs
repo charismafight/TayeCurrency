@@ -451,8 +451,8 @@ namespace Taye.WebAPI.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp without time zone");
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("CurrentCount")
                         .HasColumnType("integer");
@@ -465,8 +465,8 @@ namespace Taye.WebAPI.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamp without time zone");
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("UserId")
                         .HasMaxLength(50)
@@ -490,8 +490,8 @@ namespace Taye.WebAPI.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp without time zone");
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Icon")
                         .HasMaxLength(10)
@@ -520,8 +520,8 @@ namespace Taye.WebAPI.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamp without time zone");
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
 
@@ -537,7 +537,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -1,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "✍️",
                             IsActive = true,
                             Reason = "拼写本、写字书或者课练A+甲+",
@@ -548,7 +548,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -2,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "⭐",
                             IsActive = true,
                             Reason = "老师表扬学校优秀表现",
@@ -559,7 +559,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -3,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "📜",
                             IsActive = true,
                             Reason = "默写古诗全对",
@@ -570,7 +570,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -4,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "📝",
                             IsActive = true,
                             Reason = "听写A+甲+",
@@ -581,7 +581,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -5,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "📚",
                             IsActive = true,
                             Reason = "Khan完成一个unit的学习",
@@ -592,7 +592,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -6,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🌟",
                             IsActive = true,
                             Reason = "老师在作业本上写表扬文字",
@@ -603,7 +603,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -7,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🏆",
                             IsActive = true,
                             Reason = "考试获得100分（满分100）",
@@ -614,7 +614,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -8,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "📊",
                             IsActive = true,
                             Reason = "语文考试A+或者数学考试获得99、98分（满分100）",
@@ -625,7 +625,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -9,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🌙",
                             IsActive = true,
                             Reason = "晚上21:30前收好书包，洗漱完毕，换好睡衣，上自己的床",
@@ -636,7 +636,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -10,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🖋️",
                             IsActive = true,
                             Reason = "写话（优秀）",
@@ -647,7 +647,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -11,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🍽️",
                             IsActive = true,
                             Reason = "吃饭光盘",
@@ -658,10 +658,10 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -100,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🍭",
                             IsActive = true,
-                            Reason = "购买零食（每1块钱）",
+                            Reason = "兑换零食（每1块钱）",
                             SortOrder = 20,
                             StarCount = -1,
                             Type = "Spend"
@@ -669,10 +669,10 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -101,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🧸",
                             IsActive = true,
-                            Reason = "购买玩具（每1块钱）",
+                            Reason = "兑换玩具（每1块钱）",
                             SortOrder = 21,
                             StarCount = -1,
                             Type = "Spend"
@@ -680,10 +680,10 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -102,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🎮",
                             IsActive = true,
-                            Reason = "玩游戏（每5分钟）",
+                            Reason = "兑换游戏时长（每5分钟）",
                             SortOrder = 22,
                             StarCount = -1,
                             Type = "Spend"
@@ -691,10 +691,10 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -103,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "📖",
                             IsActive = true,
-                            Reason = "雇佣爸爸读书（麦克狐1章，约10页）",
+                            Reason = "雇佣爸爸读书（每5分钟）",
                             SortOrder = 23,
                             StarCount = -1,
                             Type = "Spend"
@@ -702,7 +702,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -201,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "😴",
                             IsActive = true,
                             Reason = "晚上22:00前没有收好书包，洗漱完毕，换好睡衣，上自己的床",
@@ -713,7 +713,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -202,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🚽",
                             IsActive = true,
                             Reason = "尿尿忘记冲厕所",
@@ -724,7 +724,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -203,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🧼",
                             IsActive = true,
                             Reason = "起床或者晚上睡觉前忘记洗脸（或洗澡时忘记洗脸）",
@@ -735,7 +735,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -204,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🎒",
                             IsActive = true,
                             Reason = "忘记带上课需要的文具、工具、书等等",
@@ -746,7 +746,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -205,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "📉",
                             IsActive = true,
                             Reason = "作业未完成或者各类老师评价得A-以下（不包括A-）",
@@ -757,7 +757,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -206,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "📋",
                             IsActive = true,
                             Reason = "老师反馈在学校违规违纪行为",
@@ -768,7 +768,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -12,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "🧹",
                             IsActive = true,
                             Reason = "吃完饭清理桌面并收碗",
@@ -779,7 +779,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -13,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "📋",
                             IsActive = true,
                             Reason = "主动完成常规作业",
@@ -790,7 +790,7 @@ namespace Taye.WebAPI.Migrations
                         new
                         {
                             Id = -14,
-                            CreatedAt = new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 4, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Icon = "📚",
                             IsActive = true,
                             Reason = "读完一本书并写一篇心得",
@@ -808,13 +808,13 @@ namespace Taye.WebAPI.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
-                    b.Property<DateTime>("CreatedAt")
+                    b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp without time zone")
+                        .HasColumnType("timestamp with time zone")
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-                    b.Property<DateTime>("Date")
-                        .HasColumnType("timestamp without time zone");
+                    b.Property<DateTimeOffset>("Date")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("ImageFileName")
                         .HasMaxLength(200)
@@ -844,8 +844,8 @@ namespace Taye.WebAPI.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamp without time zone");
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("UserId")
                         .HasMaxLength(50)
@@ -878,8 +878,8 @@ namespace Taye.WebAPI.Migrations
                     b.Property<int>("CompletedCount")
                         .HasColumnType("integer");
 
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp without time zone");
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("IsCompleted")
                         .HasColumnType("boolean");
@@ -907,8 +907,8 @@ namespace Taye.WebAPI.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamp without time zone");
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("UserId")
                         .HasMaxLength(50)
@@ -920,7 +920,7 @@ namespace Taye.WebAPI.Migrations
 
                     b.HasIndex("PeriodType");
 
-                    b.HasIndex("TaskId", "PeriodKey")
+                    b.HasIndex("TaskId", "PeriodKey", "UserId")
                         .IsUnique();
 
                     b.ToTable("TaskCompletions");
