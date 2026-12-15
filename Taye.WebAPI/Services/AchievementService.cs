@@ -1,7 +1,8 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Taye.Shared.Entities;
+using Taye.Shared;
 using Taye.Shared.DTOs;
+using Taye.Shared.Entities;
 using Taye.WebAPI.Data;
 
 namespace Taye.WebAPI.Services;
@@ -11,7 +12,7 @@ public class AchievementService : IAchievementService
     private readonly AppDbContext _context;
     private readonly ILogger<AchievementService> _logger;
 
-    JsonSerializerOptions options = new JsonSerializerOptions
+    private readonly JsonSerializerOptions _options = new()
     {
         PropertyNameCaseInsensitive = true
     };
@@ -24,7 +25,7 @@ public class AchievementService : IAchievementService
 
     public async Task<List<AchievementDto>> GetPlayerAchievementsAsync(string? userId = null)
     {
-        var effectiveUserId = userId ?? "Taye";
+        var effectiveUserId = Constants.NormalizeUserId(userId);
         var definitions = await _context.AchievementDefinitions
             .Where(a => a.IsActive)
             .OrderBy(a => a.SortOrder)
@@ -36,17 +37,13 @@ public class AchievementService : IAchievementService
 
         var result = new List<AchievementDto>();
 
-        foreach (var def in definitions)
+        foreach (var def in definitions.Where(d => !d.IsHidden))
         {
-            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, options) ?? new();
+            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _options) ?? new();
             var player = playerAchievements.GetValueOrDefault(def.AchievementId);
 
             var currentCount = player?.CurrentCount ?? 0;
             var unlockedIndex = player?.LastMilestoneIndex ?? -1;
-
-            var unlockedMilestones = milestones
-                .Where((m, i) => i <= unlockedIndex)
-                .ToList();
 
             var nextMilestone = unlockedIndex + 1 < milestones.Count
                 ? milestones[unlockedIndex + 1]
@@ -68,23 +65,42 @@ public class AchievementService : IAchievementService
             });
         }
 
-        // 隐藏成就不返回
-        return result.Where(a => !a.IsHidden).ToList();
+        return result;
     }
 
-    public async Task CheckAndUnlockAchievementsAsync(string reason, string? userId = null)
+    /// <summary>
+    /// 从当前有效记录重新计算全部成就进度，并只补发尚未解锁的里程碑奖励。
+    /// 已解锁里程碑不会回退或重复发奖；当前计数会随记录修改/删除同步下降。
+    /// </summary>
+    public async Task RecalculateAchievementsAsync(string? userId = null)
     {
-        var effectiveUserId = userId ?? "Taye";
+        var effectiveUserId = Constants.NormalizeUserId(userId);
+
+        var rewardReasons = await _context.StarRecords
+            .Where(r => !r.IsDeleted && r.UserId == effectiveUserId && r.StarCount > 0)
+            .Select(r => r.Reason)
+            .ToListAsync();
+
         var definitions = await _context.AchievementDefinitions
             .Where(a => a.IsActive && !a.IsHidden)
+            .OrderBy(a => a.SortOrder)
+            .ToListAsync();
+
+        var players = await _context.PlayerAchievements
+            .Where(p => p.UserId == effectiveUserId)
             .ToListAsync();
 
         foreach (var def in definitions)
         {
-            if (!reason.Contains(def.MatchReason)) continue;
+            var count = rewardReasons.Count(reason =>
+                !string.IsNullOrEmpty(def.MatchReason)
+                && reason.Contains(def.MatchReason, StringComparison.Ordinal));
 
-            var player = await _context.PlayerAchievements
-                .FirstOrDefaultAsync(p => p.AchievementId == def.AchievementId && p.UserId == effectiveUserId);
+            var player = players.FirstOrDefault(p => p.AchievementId == def.AchievementId);
+            if (player == null && count == 0)
+            {
+                continue;
+            }
 
             if (player == null)
             {
@@ -98,22 +114,21 @@ public class AchievementService : IAchievementService
                     CreatedAt = DateTimeOffset.UtcNow
                 };
                 _context.PlayerAchievements.Add(player);
+                players.Add(player);
             }
 
-            player.CurrentCount++;
+            player.CurrentCount = count;
             player.UpdatedAt = DateTimeOffset.UtcNow;
 
-            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, options) ?? new();
+            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _options) ?? new();
             var nextIndex = player.LastMilestoneIndex + 1;
 
-            if (nextIndex < milestones.Count && player.CurrentCount >= milestones[nextIndex].Count)
+            while (nextIndex < milestones.Count && count >= milestones[nextIndex].Count)
             {
-                // 解锁里程碑
                 player.LastMilestoneIndex = nextIndex;
                 var milestone = milestones[nextIndex];
 
-                // 发放奖励
-                var bonusRecord = new StarRecord
+                _context.StarRecords.Add(new StarRecord
                 {
                     Date = DateTimeOffset.UtcNow,
                     StarCount = milestone.Bonus,
@@ -122,100 +137,117 @@ public class AchievementService : IAchievementService
                     Notes = "成就奖励",
                     UserId = effectiveUserId,
                     CreatedAt = DateTimeOffset.UtcNow
-                };
-                _context.StarRecords.Add(bonusRecord);
-                _logger.LogInformation("解锁成就: {Name} - {Title}", def.Name, milestone.Title);
-            }
+                });
 
-            await _context.SaveChangesAsync();
+                _logger.LogInformation("解锁成就: {Name} - {Title}", def.Name, milestone.Title);
+                nextIndex++;
+            }
         }
+
+        await _context.SaveChangesAsync();
+        await RecalculateHiddenAchievementsAsync(effectiveUserId);
     }
 
-    public async Task CheckHiddenAchievementsAsync(string? userId = null)
+    // 兼容旧调用：现在统一执行幂等的全量重算
+    public Task CheckAndUnlockAchievementsAsync(string reason, string? userId = null)
+        => RecalculateAchievementsAsync(userId);
+
+    public Task CheckHiddenAchievementsAsync(string? userId = null)
+        => RecalculateAchievementsAsync(userId);
+
+    private async Task RecalculateHiddenAchievementsAsync(string userId)
     {
-        var effectiveUserId = userId ?? "Taye";
         var hiddenDefs = await _context.AchievementDefinitions
             .Where(a => a.IsActive && a.IsHidden)
+            .OrderBy(a => a.SortOrder)
             .ToListAsync();
 
         foreach (var def in hiddenDefs)
         {
             var alreadyUnlocked = await _context.PlayerAchievements
                 .AnyAsync(p => p.AchievementId == def.AchievementId
-                    && p.UserId == effectiveUserId
+                    && p.UserId == userId
                     && p.LastMilestoneIndex >= 0);
 
-            if (alreadyUnlocked) continue;
-
-            var triggerConfig = JsonSerializer.Deserialize<Dictionary<string, object>>(def.TriggerConfig ?? "{}", options);
-            var isTriggered = await EvaluateHiddenTrigger(def.AchievementId, triggerConfig, effectiveUserId);
-
-            if (isTriggered)
+            if (alreadyUnlocked)
             {
-                var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, options) ?? new();
-                if (milestones.Count == 0) continue;
-
-                var player = new PlayerAchievement
-                {
-                    AchievementId = def.AchievementId,
-                    Name = def.Name,
-                    CurrentCount = 1,
-                    LastMilestoneIndex = 0,
-                    UserId = effectiveUserId,
-                    CreatedAt = DateTimeOffset.UtcNow
-                };
-                _context.PlayerAchievements.Add(player);
-
-                var bonusRecord = new StarRecord
-                {
-                    Date = DateTimeOffset.UtcNow,
-                    StarCount = milestones[0].Bonus,
-                    Reason = $"🎉 解锁隐藏成就: {def.Name}",
-                    Type = "Reward",
-                    Notes = "隐藏成就奖励",
-                    UserId = effectiveUserId,
-                    CreatedAt = DateTimeOffset.UtcNow
-                };
-                _context.StarRecords.Add(bonusRecord);
-                await _context.SaveChangesAsync();
-                _logger.LogInformation("解锁隐藏成就: {Name}", def.Name);
+                continue;
             }
+
+            if (!await EvaluateHiddenTriggerAsync(def.AchievementId, userId))
+            {
+                continue;
+            }
+
+            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _options) ?? new();
+            if (milestones.Count == 0)
+            {
+                continue;
+            }
+
+            _context.PlayerAchievements.Add(new PlayerAchievement
+            {
+                AchievementId = def.AchievementId,
+                Name = def.Name,
+                CurrentCount = 1,
+                LastMilestoneIndex = 0,
+                UserId = userId,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+
+            _context.StarRecords.Add(new StarRecord
+            {
+                Date = DateTimeOffset.UtcNow,
+                StarCount = milestones[0].Bonus,
+                Reason = $"🎉 解锁隐藏成就: {def.Name}",
+                Type = "Reward",
+                Notes = "隐藏成就奖励",
+                UserId = userId,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+
+            await _context.SaveChangesAsync();
+            _logger.LogInformation("解锁隐藏成就: {Name}", def.Name);
         }
     }
 
-    private async Task<bool> EvaluateHiddenTrigger(string achievementId, Dictionary<string, object>? config, string userId)
+    private async Task<bool> EvaluateHiddenTriggerAsync(string achievementId, string userId)
     {
-        if (config == null) return false;
-
         return achievementId switch
         {
-            "early_bird" => await CheckEarlyBird(userId),
-            "bookworm" => await CheckBookworm(userId),
-            "self_discipline" => await CheckSelfDiscipline(userId),
-            "all_around" => await CheckAllAround(userId),
+            "early_bird" => await CheckEarlyBirdAsync(userId),
+            "bookworm" => await CheckBookwormAsync(userId),
+            "self_discipline" => await CheckSelfDisciplineAsync(userId),
+            "all_around" => await CheckAllAroundAsync(userId),
             _ => false
         };
     }
 
-    private async Task<bool> CheckEarlyBird(string userId)
+    private async Task<bool> CheckEarlyBirdAsync(string userId)
     {
-        // 连续 3 天 21:30 前上床
-        var today = DateTimeOffset.UtcNow.UtcDateTime.Date;
-        var threeDaysAgo = today.AddDays(-3);
+        // 连续 3 个业务日（UTC+8）都有 21:30 前上床记录
+        var today = BusinessTime.GetTodayLocal(DateTimeOffset.UtcNow);
+        var startLocal = today.AddDays(-2);
+        var (startUtc, _) = BusinessTime.GetDayRangeUtc(startLocal);
+        var (_, endUtc) = BusinessTime.GetDayRangeUtc(today);
 
-        var records = await _context.StarRecords
+        var recordDates = await _context.StarRecords
             .Where(r => r.UserId == userId
                 && !r.IsDeleted
-                && r.Date.UtcDateTime >= threeDaysAgo
+                && r.StarCount > 0
+                && r.Date >= startUtc
+                && r.Date < endUtc
                 && r.Reason.Contains("21:30前"))
-            .GroupBy(r => r.Date.UtcDateTime.Date)
-            .Select(g => g.Count())
+            .Select(r => r.Date)
             .ToListAsync();
 
-        return records.Count == 3 && records.All(c => c >= 1);
+        var localDates = recordDates.Select(BusinessTime.GetLocalDate).ToHashSet();
+        return localDates.Contains(today)
+            && localDates.Contains(today.AddDays(-1))
+            && localDates.Contains(today.AddDays(-2));
     }
 
-    private async Task<bool> CheckBookworm(string userId)
+    private async Task<bool> CheckBookwormAsync(string userId)
     {
         var count = await _context.StarRecords
             .Where(r => r.UserId == userId
@@ -225,24 +257,31 @@ public class AchievementService : IAchievementService
         return count >= 5;
     }
 
-    private async Task<bool> CheckSelfDiscipline(string userId)
+    private async Task<bool> CheckSelfDisciplineAsync(string userId)
     {
-        // 本周每日任务全部完成 ≥ 5 天
-        var today = DateTimeOffset.UtcNow.Date;
-        var startOfWeek = today.AddDays(-(int)today.DayOfWeek + 1);
+        // 本周（UTC+8，周一至周日）每日任务全部完成 ≥ 5 天
+        var mondayLocal = BusinessTime.GetWeekStartLocal(DateTimeOffset.UtcNow);
+        var sundayLocal = mondayLocal.AddDays(6);
+        var mondayKey = BusinessTime.GetPeriodKey(mondayLocal);
+        var sundayKey = BusinessTime.GetPeriodKey(sundayLocal);
+
         var completions = await _context.TaskCompletions
             .Where(t => t.UserId == userId
+                && t.TaskId == "daily_all"
                 && t.PeriodType == "Daily"
-                && t.PeriodKey.CompareTo(startOfWeek.ToString("yyyy-MM-dd")) >= 0
-                && t.IsCompleted)
+                && t.IsCompleted
+                && t.PeriodKey.CompareTo(mondayKey) >= 0
+                && t.PeriodKey.CompareTo(sundayKey) <= 0)
             .CountAsync();
         return completions >= 5;
     }
 
-    private async Task<bool> CheckAllAround(string userId)
+    private async Task<bool> CheckAllAroundAsync(string userId)
     {
         var count = await _context.PlayerAchievements
-            .Where(p => p.UserId == userId && p.LastMilestoneIndex >= 0)
+            .Where(p => p.UserId == userId
+                && p.AchievementId != "all_around"
+                && p.LastMilestoneIndex >= 0)
             .CountAsync();
         return count >= 3;
     }
