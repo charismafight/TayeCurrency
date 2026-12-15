@@ -9,5 +9,8 @@ namespace Taye.Shared
     public static class Constants
     {
         public static readonly string DefaultUserName = "Taye";
+
+        public static string NormalizeUserId(string? userId)
+            => string.IsNullOrWhiteSpace(userId) ? DefaultUserName : userId.Trim();
     }
 }
