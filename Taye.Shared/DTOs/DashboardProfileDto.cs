@@ -53,6 +53,11 @@ public class DashboardProfileDto
     public int ExpPercent { get; set; }
 
     /// <summary>
+    /// 当前等级数字（来自 LevelConfigs）
+    /// </summary>
+    public int LevelNumber { get; set; }
+
+    /// <summary>
     /// 历史累计获得的总星星数
     /// </summary>
     public int TotalStars { get; set; }

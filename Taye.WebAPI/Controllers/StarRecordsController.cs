@@ -45,21 +45,28 @@ public class StarRecordsController : ControllerBase
     {
         try
         {
+            var effectiveUserId = Constants.NormalizeUserId(userId);
             var query = _context.StarRecords.AsQueryable();
 
             // 日期范围过滤
             if (startDate.HasValue)
-                query = query.Where(r => r.Date >= startDate.Value);
+            {
+                var startUtc = ToUtc(startDate.Value);
+                query = query.Where(r => r.Date >= startUtc);
+            }
+
             if (endDate.HasValue)
-                query = query.Where(r => r.Date <= endDate.Value);
+            {
+                var endUtc = ToUtc(endDate.Value);
+                query = query.Where(r => r.Date <= endUtc);
+            }
 
             // 类型过滤
-            if (!string.IsNullOrEmpty(type))
+            if (!string.IsNullOrWhiteSpace(type))
                 query = query.Where(r => r.Type == type);
 
-            // 用户过滤（多用户支持）
-            if (!string.IsNullOrEmpty(userId))
-                query = query.Where(r => r.UserId == userId);
+            // 用户过滤（缺省统一为默认用户，避免跨用户汇总）
+            query = query.Where(r => r.UserId == effectiveUserId);
 
             var records = await query
                 .OrderByDescending(r => r.Date)
@@ -71,7 +78,9 @@ public class StarRecordsController : ControllerBase
                     StarCount = r.StarCount,
                     Reason = r.Reason,
                     Type = r.Type,
-                    Notes = r.Notes
+                    Notes = r.Notes,
+                    ImagePath = r.ImagePath,
+                    ImageFileName = r.ImageFileName
                 })
                 .ToListAsync();
 
@@ -103,21 +112,21 @@ public class StarRecordsController : ControllerBase
             pageSize = Math.Min(pageSize, 100);
             page = Math.Max(page, 1);
 
+            var effectiveUserId = Constants.NormalizeUserId(userId);
             var query = _context.StarRecords.AsQueryable();
 
             // 日期范围过滤
             if (startDate.HasValue)
-                query = query.Where(r => r.Date >= startDate.Value);
+                query = query.Where(r => r.Date >= startDate.Value.ToUniversalTime());
             if (endDate.HasValue)
-                query = query.Where(r => r.Date <= endDate.Value);
+                query = query.Where(r => r.Date <= endDate.Value.ToUniversalTime());
 
             // 类型过滤
-            if (!string.IsNullOrEmpty(type))
+            if (!string.IsNullOrWhiteSpace(type))
                 query = query.Where(r => r.Type == type);
 
-            // 用户过滤（多用户支持）
-            if (!string.IsNullOrEmpty(userId))
-                query = query.Where(r => r.UserId == userId);
+            // 用户过滤（缺省统一为默认用户，避免跨用户汇总）
+            query = query.Where(r => r.UserId == effectiveUserId);
 
             // 获取总记录数
             var totalCount = await query.CountAsync();
@@ -181,7 +190,9 @@ public class StarRecordsController : ControllerBase
                 StarCount = record.StarCount,
                 Reason = record.Reason,
                 Type = record.Type,
-                Notes = record.Notes
+                Notes = record.Notes,
+                ImagePath = record.ImagePath,
+                ImageFileName = record.ImageFileName
             };
 
             return Ok(APIResponse<StarRecordDto>.Ok(dto));
@@ -230,27 +241,31 @@ public class StarRecordsController : ControllerBase
                 }
             }
 
-            // 创建实体
+            // 创建实体（日期缺省时使用当前时间；显式传入时换算为 UTC 存储）
+            var effectiveUserId = Constants.NormalizeUserId(createDto.UserId);
+            var recordDate = createDto.Date == default
+                ? DateTimeOffset.UtcNow
+                : createDto.Date.ToUniversalTime();
+
             var record = new StarRecord
             {
-                Date = DateTimeOffset.UtcNow,
+                Date = recordDate,
                 StarCount = createDto.StarCount,
                 Reason = createDto.Reason,
                 Type = createDto.Type,
                 Notes = createDto.Notes,
                 ImagePath = imagePath,
                 ImageFileName = imageFileName,
-                UserId = Constants.DefaultUserName,
+                UserId = effectiveUserId,
                 CreatedAt = DateTimeOffset.UtcNow,
             };
 
             _context.StarRecords.Add(record);
             await _context.SaveChangesAsync();
 
-            await _taskService.RefreshTodayTasksAsync(Constants.DefaultUserName);
-            // 保存后触发成就检查
-            await _achievementService.CheckAndUnlockAchievementsAsync(createDto.Reason, createDto.UserId);
-            await _achievementService.CheckHiddenAchievementsAsync(createDto.UserId);
+            await _taskService.RefreshTodayTasksAsync(effectiveUserId);
+            // 保存后按当前记录全量重算成就（幂等，避免重复发奖）
+            await _achievementService.RecalculateAchievementsAsync(effectiveUserId);
 
             // 返回 DTO
             var dto = new StarRecordDto
@@ -304,16 +319,11 @@ public class StarRecordsController : ControllerBase
                 return BadRequest(APIResponse<StarRecordDto>.Fail(errors));
             }
 
-            // 处理图片更新
+            var previousImagePath = record.ImagePath;
+
+            // 处理图片更新：先保存新图片，数据库成功后再删旧图片
             if (updateDto.ImageFile != null)
             {
-                // 删除旧图片
-                if (!string.IsNullOrEmpty(record.ImagePath))
-                {
-                    _fileUploadService.DeleteImage(record.ImagePath);
-                }
-
-                // 保存新图片
                 try
                 {
                     record.ImagePath = await _fileUploadService.SaveImageAsync(updateDto.ImageFile, "star-images");
@@ -326,14 +336,28 @@ public class StarRecordsController : ControllerBase
             }
 
             // 更新实体
-            record.Date = updateDto.Date;
+            var effectiveUserId = Constants.NormalizeUserId(updateDto.UserId ?? record.UserId);
+            record.Date = updateDto.Date == default
+                ? record.Date
+                : updateDto.Date.ToUniversalTime();
             record.StarCount = updateDto.StarCount;
             record.Reason = updateDto.Reason;
             record.Type = updateDto.Type;
             record.Notes = updateDto.Notes;
+            record.UserId = effectiveUserId;
             record.UpdatedAt = DateTimeOffset.UtcNow;
 
             await _context.SaveChangesAsync();
+
+            if (updateDto.ImageFile != null
+                && !string.IsNullOrEmpty(previousImagePath)
+                && !string.Equals(previousImagePath, record.ImagePath, StringComparison.Ordinal))
+            {
+                _fileUploadService.DeleteImage(previousImagePath);
+            }
+
+            await _taskService.RefreshTodayTasksAsync(effectiveUserId);
+            await _achievementService.RecalculateAchievementsAsync(effectiveUserId);
 
             // 返回 DTO
             var dto = new StarRecordDto
@@ -375,11 +399,15 @@ public class StarRecordsController : ControllerBase
 
             // 软删除
             record.IsDeleted = true;
-            record.UpdatedAt = DateTime.UtcNow;
+            record.UpdatedAt = DateTimeOffset.UtcNow;
 
             // 注意：软删除时不删除图片，保留备份
 
             await _context.SaveChangesAsync();
+
+            var effectiveUserId = Constants.NormalizeUserId(record.UserId);
+            await _taskService.RefreshTodayTasksAsync(effectiveUserId);
+            await _achievementService.RecalculateAchievementsAsync(effectiveUserId);
 
             return Ok(APIResponse<bool>.Ok(true, "删除成功"));
         }
@@ -406,6 +434,8 @@ public class StarRecordsController : ControllerBase
                 return NotFound(APIResponse<bool>.Fail("记录不存在"));
             }
 
+            var effectiveUserId = Constants.NormalizeUserId(record.UserId);
+
             // 删除关联的图片文件
             if (!string.IsNullOrEmpty(record.ImagePath))
             {
@@ -414,6 +444,9 @@ public class StarRecordsController : ControllerBase
 
             _context.StarRecords.Remove(record);
             await _context.SaveChangesAsync();
+
+            await _taskService.RefreshTodayTasksAsync(effectiveUserId);
+            await _achievementService.RecalculateAchievementsAsync(effectiveUserId);
 
             return Ok(APIResponse<bool>.Ok(true, "永久删除成功"));
         }
@@ -430,50 +463,71 @@ public class StarRecordsController : ControllerBase
     {
         try
         {
-            var query = _context.StarRecords.AsQueryable();
-            if (!string.IsNullOrEmpty(userId))
-                query = query.Where(r => r.UserId == userId);
+            var effectiveUserId = Constants.NormalizeUserId(userId);
+            var now = DateTimeOffset.UtcNow;
+            var todayLocal = BusinessTime.GetTodayLocal(now);
+            var (todayStartUtc, todayEndUtc) = BusinessTime.GetDayRangeUtc(todayLocal);
+            var weekStartUtc = BusinessTime.GetWeekStartUtc(now);
+            var weekEndUtc = weekStartUtc.AddDays(7);
+            var monthStartUtc = BusinessTime.GetMonthStartUtc(now);
+            var monthEndUtc = monthStartUtc.AddMonths(1);
 
-            var today = DateTime.UtcNow.Date;
-            var startOfWeek = today.AddDays(-(int)today.DayOfWeek + 1);
-            var startOfMonth = new DateTime(today.Year, today.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+            var query = _context.StarRecords.Where(r => r.UserId == effectiveUserId);
 
-            var stats = await query
-                .GroupBy(r => 1)
-                .Select(g => new
-                {
-                    TotalGain = g.Sum(r => r.StarCount > 0 ? r.StarCount : 0),
-                    TotalSpend = g.Sum(r => r.StarCount < 0 ? -r.StarCount : 0),
-                    TodayGain = g.Sum(r => r.Date.UtcDateTime == today && r.StarCount > 0 ? r.StarCount : 0),
-                    TodaySpend = g.Sum(r => r.Date.UtcDateTime == today && r.StarCount < 0 ? -r.StarCount : 0),
-                    WeekGain = g.Sum(r => r.Date.UtcDateTime >= startOfWeek && r.StarCount > 0 ? r.StarCount : 0),
-                    WeekSpend = g.Sum(r => r.Date.UtcDateTime >= startOfWeek && r.StarCount < 0 ? -r.StarCount : 0),
-                    MonthGain = g.Sum(r => r.Date.UtcDateTime >= startOfMonth && r.StarCount > 0 ? r.StarCount : 0),
-                    MonthSpend = g.Sum(r => r.Date.UtcDateTime >= startOfMonth && r.StarCount < 0 ? -r.StarCount : 0)
-                })
-                .FirstOrDefaultAsync();
+            var totalGain = await query
+                .Where(r => r.StarCount > 0)
+                .SumAsync(r => r.StarCount);
+            var totalSpend = await query
+                .Where(r => r.StarCount < 0)
+                .SumAsync(r => -r.StarCount);
 
-            // 最近7天
-            var last7Days = await query
-                .Where(r => r.Date >= today.AddDays(-6))
-                .GroupBy(r => r.Date.Date)
-                .Select(g => new DailyStarDto
-                {
-                    Date = g.Key,
-                    Gain = g.Sum(r => r.StarCount > 0 ? r.StarCount : 0),
-                    Spend = g.Sum(r => r.StarCount < 0 ? -r.StarCount : 0)
-                })
+            var todayGain = await query
+                .Where(r => r.Date >= todayStartUtc && r.Date < todayEndUtc && r.StarCount > 0)
+                .SumAsync(r => r.StarCount);
+            var todaySpend = await query
+                .Where(r => r.Date >= todayStartUtc && r.Date < todayEndUtc && r.StarCount < 0)
+                .SumAsync(r => -r.StarCount);
+
+            var weekGain = await query
+                .Where(r => r.Date >= weekStartUtc && r.Date < weekEndUtc && r.StarCount > 0)
+                .SumAsync(r => r.StarCount);
+            var weekSpend = await query
+                .Where(r => r.Date >= weekStartUtc && r.Date < weekEndUtc && r.StarCount < 0)
+                .SumAsync(r => -r.StarCount);
+
+            var monthGain = await query
+                .Where(r => r.Date >= monthStartUtc && r.Date < monthEndUtc && r.StarCount > 0)
+                .SumAsync(r => r.StarCount);
+            var monthSpend = await query
+                .Where(r => r.Date >= monthStartUtc && r.Date < monthEndUtc && r.StarCount < 0)
+                .SumAsync(r => -r.StarCount);
+
+            // 最近7个业务日：在内存中按 UTC+8 日期分组，避免数据库时区/日期函数差异
+            var recentStartLocal = todayLocal.AddDays(-6);
+            var recentStartUtc = BusinessTime.GetDayStartUtc(recentStartLocal);
+            var recentRecords = await query
+                .Where(r => r.Date >= recentStartUtc && r.Date < todayEndUtc)
+                .Select(r => new { r.Date, r.StarCount })
                 .ToListAsync();
 
-            // 补全最近7天
+            var byLocalDate = recentRecords
+                .GroupBy(r => BusinessTime.GetLocalDate(r.Date))
+                .ToDictionary(
+                    g => g.Key,
+                    g => new
+                    {
+                        Gain = g.Where(x => x.StarCount > 0).Sum(x => x.StarCount),
+                        Spend = g.Where(x => x.StarCount < 0).Sum(x => -x.StarCount)
+                    });
+
             var recentDays = new List<DailyStarDto>();
-            for (int i = 6; i >= 0; i--)
+            for (var i = 6; i >= 0; i--)
             {
-                var day = today.AddDays(-i);
-                var existing = last7Days.FirstOrDefault(d => d.Date == day);
+                var day = todayLocal.AddDays(-i);
+                byLocalDate.TryGetValue(day, out var existing);
                 recentDays.Add(new DailyStarDto
                 {
-                    Date = day,
+                    Date = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), BusinessTime.UtcOffset),
                     Gain = existing?.Gain ?? 0,
                     Spend = existing?.Spend ?? 0
                 });
@@ -481,14 +535,14 @@ public class StarRecordsController : ControllerBase
 
             return Ok(APIResponse<StarStatisticsDto>.Ok(new StarStatisticsDto
             {
-                TotalGain = stats?.TotalGain ?? 0,
-                TotalSpend = stats?.TotalSpend ?? 0,
-                TodayGain = stats?.TodayGain ?? 0,
-                TodaySpend = stats?.TodaySpend ?? 0,
-                WeekGain = stats?.WeekGain ?? 0,
-                WeekSpend = stats?.WeekSpend ?? 0,
-                MonthGain = stats?.MonthGain ?? 0,
-                MonthSpend = stats?.MonthSpend ?? 0,
+                TotalGain = totalGain,
+                TotalSpend = totalSpend,
+                TodayGain = todayGain,
+                TodaySpend = todaySpend,
+                WeekGain = weekGain,
+                WeekSpend = weekSpend,
+                MonthGain = monthGain,
+                MonthSpend = monthSpend,
                 RecentDays = recentDays
             }));
         }
@@ -591,4 +645,12 @@ public class StarRecordsController : ControllerBase
             return StatusCode(500, APIResponse<Dictionary<string, int>>.Fail("获取模板失败：" + ex.Message));
         }
     }
+
+    private static DateTimeOffset ToUtc(DateTime value)
+        => value.Kind switch
+        {
+            DateTimeKind.Utc => new DateTimeOffset(value),
+            DateTimeKind.Local => new DateTimeOffset(value).ToUniversalTime(),
+            _ => new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Utc))
+        };
 }

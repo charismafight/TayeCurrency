@@ -46,51 +46,60 @@ public class DashboardController : ControllerBase
     {
         try
         {
-            var today = DateTimeOffset.UtcNow.Date;
-            var startOfWeek = today.AddDays(-(int)today.DayOfWeek + 1);
-            if (startOfWeek > today) startOfWeek = startOfWeek.AddDays(-7);
+            var effectiveUserId = Constants.NormalizeUserId(userId);
+            var now = DateTimeOffset.UtcNow;
+            var todayLocal = BusinessTime.GetTodayLocal(now);
+            var (todayStartUtc, _) = BusinessTime.GetDayRangeUtc(todayLocal);
+            var weekStartUtc = BusinessTime.GetWeekStartUtc(now);
+            var weekEndUtc = weekStartUtc.AddDays(7);
 
-            var query = _context.StarRecords.AsQueryable();
-
-            if (!string.IsNullOrEmpty(userId))
-                query = query.Where(r => r.UserId == userId);
+            var query = _context.StarRecords
+                .Where(r => !r.IsDeleted && r.UserId == effectiveUserId);
 
             // 总累计获得（所有正的）
             var totalStars = await query
-                .Where(r => !r.IsDeleted && r.StarCount > 0)
+                .Where(r => r.StarCount > 0)
                 .SumAsync(r => r.StarCount);
 
             // 当前余额
             var starBalance = await query
-                .Where(r => !r.IsDeleted)
                 .SumAsync(r => r.StarCount);
 
-            // 昨日余额（昨天的数据）
-            var yesterday = today.AddDays(-1);
+            // 昨日余额（今天 00:00 UTC+8 之前的所有记录）
             var yesterdayBalance = await query
-                .Where(r => !r.IsDeleted && r.Date < today)
+                .Where(r => r.Date < todayStartUtc)
                 .SumAsync(r => r.StarCount);
 
             // 本周获得
             var weeklyEarned = await query
-                .Where(r => !r.IsDeleted && r.Date >= startOfWeek && r.StarCount > 0)
+                .Where(r => r.Date >= weekStartUtc && r.Date < weekEndUtc && r.StarCount > 0)
                 .SumAsync(r => r.StarCount);
 
-            // 本周消费（取绝对值）
+            // 本周消费（仅 Spend 类型，避免与惩罚重复扣除）
             var weeklySpent = await query
-                .Where(r => !r.IsDeleted && r.Date >= startOfWeek && r.StarCount < 0)
+                .Where(r => r.Date >= weekStartUtc && r.Date < weekEndUtc && r.Type == "Spend")
                 .SumAsync(r => -r.StarCount);
 
             var weeklyPunished = await query
-                .Where(r => !r.IsDeleted && r.Date >= startOfWeek && r.Type == "Punish")
+                .Where(r => r.Date >= weekStartUtc && r.Date < weekEndUtc && r.Type == "Punish")
                 .SumAsync(r => Math.Abs(r.StarCount));
 
             // 计算等级
             var (rank, nextRank, expPercent) = await _levelConfigService.CalculateLevelAsync(totalStars);
+            var levels = await _levelConfigService.GetAllLevelsAsync();
+            var levelNumber = levels
+                .Where(l => totalStars >= l.RequiredStars)
+                .OrderByDescending(l => l.RequiredStars)
+                .Select(l => l.LevelNumber)
+                .FirstOrDefault();
+            if (levelNumber == 0)
+            {
+                levelNumber = levels.OrderBy(l => l.RequiredStars).Select(l => l.LevelNumber).FirstOrDefault();
+            }
 
             var dto = new DashboardProfileDto
             {
-                PlayerName = Constants.DefaultUserName,
+                PlayerName = effectiveUserId,
                 StarBalance = starBalance,
                 YesterdayBalance = yesterdayBalance,
                 WeeklyEarned = weeklyEarned,
@@ -99,6 +108,7 @@ public class DashboardController : ControllerBase
                 Rank = rank,
                 NextRank = nextRank,
                 ExpPercent = expPercent,
+                LevelNumber = levelNumber,
                 TotalStars = totalStars
             };
 
@@ -122,13 +132,11 @@ public class DashboardController : ControllerBase
         try
         {
             // 获取当前余额
-            var query = _context.StarRecords.AsQueryable();
-            if (!string.IsNullOrEmpty(userId))
-                query = query.Where(r => r.UserId == userId);
+            var effectiveUserId = Constants.NormalizeUserId(userId);
+            var query = _context.StarRecords
+                .Where(r => !r.IsDeleted && r.UserId == effectiveUserId);
 
-            var balance = await query
-                .Where(r => !r.IsDeleted)
-                .SumAsync(r => r.StarCount);
+            var balance = await query.SumAsync(r => r.StarCount);
 
             // 从 ReasonTemplateService 获取花费模板
             var spendTemplates = await _reasonTemplateService.GetSpendTemplatesAsync();
@@ -168,7 +176,7 @@ public class DashboardController : ControllerBase
     [ProducesResponseType(typeof(APIResponse<PagedResult<DashboardActivityDto>>), StatusCodes.Status200OK)]
     public async Task<ActionResult<APIResponse<PagedResult<DashboardActivityDto>>>> GetActivities(
         [FromQuery] string? type,
-        [FromQuery] string? userId = "Taye",
+        [FromQuery] string? userId = null,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
     {
@@ -177,18 +185,18 @@ public class DashboardController : ControllerBase
             pageSize = Math.Min(pageSize, 50);
             page = Math.Max(page, 1);
 
+            var effectiveUserId = Constants.NormalizeUserId(userId);
             var query = _context.StarRecords
-                .Where(r => !r.IsDeleted);
+                .Where(r => !r.IsDeleted && r.UserId == effectiveUserId);
 
-            if (!string.IsNullOrEmpty(userId))
-                query = query.Where(r => r.UserId == userId);
-
-            if (!string.IsNullOrEmpty(type))
+            if (!string.IsNullOrWhiteSpace(type))
             {
-                if (type == "reward")
+                if (string.Equals(type, "reward", StringComparison.OrdinalIgnoreCase))
                     query = query.Where(r => r.StarCount > 0);
-                else if (type == "spend")
-                    query = query.Where(r => r.StarCount < 0);
+                else if (string.Equals(type, "spend", StringComparison.OrdinalIgnoreCase))
+                    query = query.Where(r => r.Type == "Spend");
+                else if (string.Equals(type, "punish", StringComparison.OrdinalIgnoreCase))
+                    query = query.Where(r => r.Type == "Punish");
             }
 
             var totalCount = await query.CountAsync();

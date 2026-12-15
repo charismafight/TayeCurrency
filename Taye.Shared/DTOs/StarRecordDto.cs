@@ -15,11 +15,11 @@ public class StarRecordDto
     public string? Notes { get; set; }
     public string? ImagePath { get; set; }
     public string? ImageFileName { get; set; }
-    public DateTimeOffset LocalDate => Date.ToOffset(TimeSpan.FromHours(8));
+    public DateTimeOffset LocalDate => BusinessTime.ToLocal(Date);
 
     // 辅助属性
-    public string DisplayDate => Date.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss");
+    public string DisplayDate => BusinessTime.ToLocal(Date).ToString("yyyy-MM-dd HH:mm:ss");
     public string DisplayStar => Type == "Gain" ? $"+{StarCount}" : $"{StarCount}";
     public string DisplayType => Type == "Gain" ? "获得" : "消费";
-    public string? ImageUrl => !string.IsNullOrEmpty(ImagePath) ? $"/api/files/{ImagePath}" : null;
+    public string? ImageUrl => !string.IsNullOrEmpty(ImagePath) ? $"/{ImagePath.TrimStart('/').Replace('\\', '/')}" : null;
 }
