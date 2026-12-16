@@ -12,7 +12,7 @@ public class AchievementService : IAchievementService
     private readonly AppDbContext _context;
     private readonly ILogger<AchievementService> _logger;
 
-    private readonly JsonSerializerOptions _options = new()
+    private static readonly JsonSerializerOptions _jsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
     };
@@ -39,7 +39,7 @@ public class AchievementService : IAchievementService
 
         foreach (var def in definitions.Where(d => !d.IsHidden))
         {
-            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _options) ?? new();
+            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _jsonOptions) ?? new();
             var player = playerAchievements.GetValueOrDefault(def.AchievementId);
 
             var currentCount = player?.CurrentCount ?? 0;
@@ -120,7 +120,7 @@ public class AchievementService : IAchievementService
             player.CurrentCount = count;
             player.UpdatedAt = DateTimeOffset.UtcNow;
 
-            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _options) ?? new();
+            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _jsonOptions) ?? new();
             var nextIndex = player.LastMilestoneIndex + 1;
 
             while (nextIndex < milestones.Count && count >= milestones[nextIndex].Count)
@@ -179,7 +179,7 @@ public class AchievementService : IAchievementService
                 continue;
             }
 
-            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _options) ?? new();
+            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _jsonOptions) ?? new();
             if (milestones.Count == 0)
             {
                 continue;

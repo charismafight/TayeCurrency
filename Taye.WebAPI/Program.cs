@@ -51,6 +51,8 @@ builder.Services.AddScoped<ILevelConfigService, LevelConfigService>();
 builder.Services.AddScoped<IReasonTemplateService, ReasonTemplateService>();
 builder.Services.AddScoped<ITaskService, TaskService>();
 builder.Services.AddScoped<IAchievementService, AchievementService>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ITimeZoneService, TimeZoneService>();
 
 var app = builder.Build();
 

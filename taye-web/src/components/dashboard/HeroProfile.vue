@@ -160,10 +160,10 @@ const greetingText = computed(() => {
 
 // ===== 今日 vs 昨日 =====
 const todayBalance = ref(props.data.starBalance)
-const yesterdayBalance = ref(props.data.yesterdayBalance)
 
 const dayDiff = computed(() => {
-  return todayBalance.value - yesterdayBalance.value
+  console.log(props.data)
+  return props.data.starBalance - props.data.yesterdayBalance
 })
 
 const dayDiffText = computed(() => {

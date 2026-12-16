@@ -50,6 +50,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { dashboardApi } from '@/services/api'
 import type { ActivityItem } from '@/types/dashboard'
 
+
 const items = ref<ActivityItem[]>([])
 const totalCount = ref(0)
 const page = ref(1)
@@ -92,6 +93,7 @@ const formatTime = (dateStr: string) => {
   const d = new Date(dateStr)
   return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
 }
+
 
 const getIcon = (reason: string) => {
   const map: Record<string, string> = {

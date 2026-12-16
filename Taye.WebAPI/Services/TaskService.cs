@@ -20,7 +20,7 @@ public class TaskService : ITaskService
             Icon = "🌙",
             Target = 1,
             DefaultCount = 0,
-            ReasonMatches = new[] { "晚上21:30前收好书包，洗漱完毕，换好睡衣，上自己的床" },
+            ReasonMatches = new[] { "晚上21:30前" },
             PunishMatches = Array.Empty<string>()
         },
         new TaskDefinition

@@ -19,7 +19,7 @@
   对应 `Taye.Shared.DTOs.APIResponse<T>`（JSON 为 camelCase：`success`、`message`、`data`）。
 
 - JSON 选项：camelCase、缩进输出（`WriteIndented = true`）、字典 key 保持 camelCase。
-- 日期时间：`DateTimeOffset`，序列化为 ISO 8601；数据库存 UTC，统计/任务/成就的“日/周/月”按 UTC+8 业务时区计算（`Taye.Shared/BusinessTime`）。
+- 日期时间使用 `DateTimeOffset`，序列化为 ISO 8601。数据库存 UTC，统计、任务和成就的日、周、月边界由 `Taye.Shared/BusinessTime` 按 UTC+8 计算。客户端传入的 `X-Timezone` 不改变业务日。
 - 文件与记录创建/更新使用 `multipart/form-data` 或 `application/x-www-form-urlencoded`（`[FromForm]`）。
 - 鉴权：无。CORS：允许任意来源/头/方法。
 - 错误：校验失败 400，资源不存在 404，异常 500，均为 `APIResponse<T>.Fail(message)` 形状（`success=false`）。

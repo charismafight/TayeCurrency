@@ -146,7 +146,6 @@ public class DashboardController : ControllerBase
 
             foreach (var template in spendTemplates)
             {
-                // 解析星星数量（从 Key 中提取，或使用 Value）
                 var cost = Math.Abs(template.Value);
 
                 items.Add(new DashboardCraftingDto

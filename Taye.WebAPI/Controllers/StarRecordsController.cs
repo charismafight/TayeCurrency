@@ -457,7 +457,11 @@ public class StarRecordsController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// 获取统计数据
+    /// </summary>
     [HttpGet("statistics")]
+    [ProducesResponseType(typeof(APIResponse<StarStatisticsDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<APIResponse<StarStatisticsDto>>> GetStatistics(
         [FromQuery] string? userId = null)
     {
