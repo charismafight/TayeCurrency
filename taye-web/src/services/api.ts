@@ -1,52 +1,37 @@
-import type { HeroProfileData, TasksData, ActivitiesData, CraftingItem, Achievement } from '@/types/dashboard'
-import axios from 'axios'
+import type { HeroProfileData, TasksData, ActivitiesData, CraftingItem, Achievement, StarStatistics } from '@/types/dashboard'
+import { USER_ID } from '@/config'
+import { createAuthenticatedClient } from './authenticatedClient'
+import type { AxiosRequestConfig } from 'axios'
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://localhost:5001'
+interface Envelope<T> {
+  success: boolean
+  data: T | null
+  message?: string | null
+}
 
-const apiClient = axios.create({
-  baseURL: API_BASE_URL,
+const apiClient = createAuthenticatedClient({
   timeout: 10000,
-  headers: {
-    'X-Timezone': Intl.DateTimeFormat().resolvedOptions().timeZone
-  }
+  headers: { 'X-Timezone': 'Asia/Shanghai' },
 })
 
-apiClient.interceptors.request.use(
-  (config) => {
-    return config
-  },
-  (error) => {
-    return Promise.reject(error)
-  }
-)
-
-apiClient.interceptors.response.use(
-  (response) => {
-    return response.data
-  },
-  (error) => {
-    console.error('API 请求失败:', error)
-    return Promise.reject(error)
-  }
-)
-
-const get = async <T>(url: string): Promise<T> => {
-  const res = await apiClient.get<T>(url)
-  return res.data as T
+async function get<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
+  const { data } = await apiClient.get<Envelope<T>>(url, {
+    ...config,
+    params: { userId: USER_ID, ...config?.params },
+  })
+  if (data?.success !== true || data.data == null) throw new Error('读取失败')
+  return data.data
 }
 
 export const dashboardApi = {
   getProfile: () => get<HeroProfileData>('/dashboard/profile'),
   getTasks: () => get<TasksData>('/dashboard/tasks'),
-  getActivities: (page: number = 1, pageSize: number = 20, type?: string) => {
-    const params = new URLSearchParams()
-    params.append('page', String(page))
-    params.append('pageSize', String(pageSize))
-    if (type) params.append('type', type)
-    return get<ActivitiesData>(`/dashboard/activities?${params.toString()}`)
-  },
+  getActivities: (page = 1, pageSize = 20, type?: string) =>
+    get<ActivitiesData>('/dashboard/activities', { params: { page, pageSize, type } }),
   getCraftingItems: () => get<CraftingItem[]>('/dashboard/crafting'),
-  getAchievements: () => get<Achievement[]>('/achievement'),
+  getStatistics: () => get<StarStatistics>('/StarRecords/statistics'),
 }
 
-export default apiClient
+export const achievementsApi = {
+  list: () => get<Achievement[]>('/achievement'),
+}

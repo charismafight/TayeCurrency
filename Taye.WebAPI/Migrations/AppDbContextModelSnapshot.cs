@@ -282,6 +282,27 @@ namespace Taye.WebAPI.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Taye.Shared.Entities.AchievementRewardGrant", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("AchievementId")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<int>("MilestoneIndex")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsVoided")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("UserId", "AchievementId", "MilestoneIndex");
+
+                    b.ToTable("AchievementRewardGrants");
+                });
+
             modelBuilder.Entity("Taye.Shared.Entities.LevelConfig", b =>
                 {
                     b.Property<int>("Id")

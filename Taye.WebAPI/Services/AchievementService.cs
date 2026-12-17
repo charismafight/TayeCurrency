@@ -10,7 +10,6 @@ namespace Taye.WebAPI.Services;
 public class AchievementService : IAchievementService
 {
     private readonly AppDbContext _context;
-    private readonly ILogger<AchievementService> _logger;
 
     private static readonly JsonSerializerOptions _jsonOptions = new()
     {
@@ -20,7 +19,6 @@ public class AchievementService : IAchievementService
     public AchievementService(AppDbContext context, ILogger<AchievementService> logger)
     {
         _context = context;
-        _logger = logger;
     }
 
     public async Task<List<AchievementDto>> GetPlayerAchievementsAsync(string? userId = null)
@@ -69,147 +67,169 @@ public class AchievementService : IAchievementService
     }
 
     /// <summary>
-    /// 从当前有效记录重新计算全部成就进度，并只补发尚未解锁的里程碑奖励。
-    /// 已解锁里程碑不会回退或重复发奖；当前计数会随记录修改/删除同步下降。
+    /// Recalculate progress independently from the permanent reward ledger.
+    /// Check visible and hidden milestones and award new grants in one transaction.
     /// </summary>
     public async Task RecalculateAchievementsAsync(string? userId = null)
     {
         var effectiveUserId = Constants.NormalizeUserId(userId);
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+
+        // PostgreSQL serializes recalculations across application instances for this
+        // player. SQLite's test transaction already takes a database write lock.
+        if (_context.Database.IsNpgsql())
+        {
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(1413568837, hashtext({effectiveUserId}))");
+        }
 
         var rewardReasons = await _context.StarRecords
-            .Where(r => !r.IsDeleted && r.UserId == effectiveUserId && r.StarCount > 0)
+            .Where(r => r.UserId == effectiveUserId && r.StarCount > 0
+                && (r.Notes == null || (r.Notes != "成就奖励" && r.Notes != "隐藏成就奖励")))
             .Select(r => r.Reason)
             .ToListAsync();
 
         var definitions = await _context.AchievementDefinitions
-            .Where(a => a.IsActive && !a.IsHidden)
+            .Where(a => a.IsActive)
             .OrderBy(a => a.SortOrder)
             .ToListAsync();
 
         var players = await _context.PlayerAchievements
             .Where(p => p.UserId == effectiveUserId)
-            .ToListAsync();
+            .ToDictionaryAsync(p => p.AchievementId);
 
-        foreach (var def in definitions)
+        var historicalGrants = await _context.AchievementRewardGrants
+            .Where(g => g.UserId == effectiveUserId)
+            .Select(g => new { g.AchievementId, g.MilestoneIndex, g.IsVoided })
+            .ToListAsync();
+        var grants = historicalGrants.Select(g => (g.AchievementId, g.MilestoneIndex)).ToHashSet();
+        var voided = historicalGrants.Where(g => g.IsVoided)
+            .Select(g => (g.AchievementId, g.MilestoneIndex)).ToHashSet();
+
+        // Preserve known unlocks even when coming from a legacy writer after rollback.
+        foreach (var player in players.Values)
+        {
+            var def = definitions.FirstOrDefault(d => d.AchievementId == player.AchievementId);
+            if (def is null || player.LastMilestoneIndex < 0)
+                continue;
+            var milestones = ReadMilestones(def);
+            for (var index = 0; index <= player.LastMilestoneIndex && index < milestones.Count; index++)
+                RegisterGrant(def.AchievementId, index);
+        }
+
+        foreach (var def in definitions.Where(d => !d.IsHidden))
         {
             var count = rewardReasons.Count(reason =>
                 !string.IsNullOrEmpty(def.MatchReason)
                 && reason.Contains(def.MatchReason, StringComparison.Ordinal));
+            var milestones = ReadMilestones(def);
+            var highestGranted = HighestGrant(def.AchievementId, milestones.Count);
 
-            var player = players.FirstOrDefault(p => p.AchievementId == def.AchievementId);
-            if (player == null && count == 0)
-            {
+            if (!players.ContainsKey(def.AchievementId) && count == 0 && highestGranted < 0)
                 continue;
-            }
 
-            if (player == null)
-            {
-                player = new PlayerAchievement
-                {
-                    AchievementId = def.AchievementId,
-                    Name = def.Name,
-                    CurrentCount = 0,
-                    LastMilestoneIndex = -1,
-                    UserId = effectiveUserId,
-                    CreatedAt = DateTimeOffset.UtcNow
-                };
-                _context.PlayerAchievements.Add(player);
-                players.Add(player);
-            }
-
+            var player = GetOrCreatePlayer(def);
             player.CurrentCount = count;
             player.UpdatedAt = DateTimeOffset.UtcNow;
+            player.LastMilestoneIndex = Math.Max(player.LastMilestoneIndex, highestGranted);
 
-            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _jsonOptions) ?? new();
-            var nextIndex = player.LastMilestoneIndex + 1;
-
-            while (nextIndex < milestones.Count && count >= milestones[nextIndex].Count)
+            for (var index = 0; index < milestones.Count && count >= milestones[index].Count; index++)
             {
-                player.LastMilestoneIndex = nextIndex;
-                var milestone = milestones[nextIndex];
-
-                _context.StarRecords.Add(new StarRecord
-                {
-                    Date = DateTimeOffset.UtcNow,
-                    StarCount = milestone.Bonus,
-                    Reason = $"🎉 解锁成就: {def.Name} - {milestone.Title}",
-                    Type = "Reward",
-                    Notes = "成就奖励",
-                    UserId = effectiveUserId,
-                    CreatedAt = DateTimeOffset.UtcNow
-                });
-
-                _logger.LogInformation("解锁成就: {Name} - {Title}", def.Name, milestone.Title);
-                nextIndex++;
+                if (voided.Contains((def.AchievementId, index)))
+                    continue;
+                player.LastMilestoneIndex = Math.Max(player.LastMilestoneIndex, index);
+                if (RegisterGrant(def.AchievementId, index))
+                    AddReward(def, milestones[index], isHidden: false);
             }
         }
 
         await _context.SaveChangesAsync();
-        await RecalculateHiddenAchievementsAsync(effectiveUserId);
+
+        foreach (var def in definitions.Where(d => d.IsHidden))
+        {
+            var milestones = ReadMilestones(def);
+            if (milestones.Count == 0 || voided.Contains((def.AchievementId, 0)))
+                continue;
+
+            if (!grants.Contains((def.AchievementId, 0)) &&
+                !await EvaluateHiddenTriggerAsync(def.AchievementId, effectiveUserId))
+                continue;
+
+            var player = GetOrCreatePlayer(def);
+            player.CurrentCount = Math.Max(1, player.CurrentCount);
+            player.LastMilestoneIndex = Math.Max(0, player.LastMilestoneIndex);
+            player.UpdatedAt = DateTimeOffset.UtcNow;
+
+            if (RegisterGrant(def.AchievementId, 0))
+                AddReward(def, milestones[0], isHidden: true);
+
+            // The all-around trigger can see hidden achievements unlocked earlier in this pass.
+            await _context.SaveChangesAsync();
+        }
+
+        await transaction.CommitAsync();
+
+        int HighestGrant(string achievementId, int count) => grants
+            .Where(g => g.AchievementId == achievementId && g.MilestoneIndex < count && !voided.Contains(g))
+            .Select(g => g.MilestoneIndex)
+            .DefaultIfEmpty(-1)
+            .Max();
+
+        bool RegisterGrant(string achievementId, int milestoneIndex)
+        {
+            if (!grants.Add((achievementId, milestoneIndex)))
+                return false;
+            _context.AchievementRewardGrants.Add(new AchievementRewardGrant
+            {
+                UserId = effectiveUserId,
+                AchievementId = achievementId,
+                MilestoneIndex = milestoneIndex
+            });
+            return true;
+        }
+
+        PlayerAchievement GetOrCreatePlayer(AchievementDefinition def)
+        {
+            if (players.TryGetValue(def.AchievementId, out var player))
+                return player;
+            player = new PlayerAchievement
+            {
+                AchievementId = def.AchievementId,
+                Name = def.Name,
+                UserId = effectiveUserId,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            _context.PlayerAchievements.Add(player);
+            players.Add(def.AchievementId, player);
+            return player;
+        }
+
+        void AddReward(AchievementDefinition def, MilestoneDto milestone, bool isHidden)
+        {
+            _context.StarRecords.Add(new StarRecord
+            {
+                Date = DateTimeOffset.UtcNow,
+                StarCount = milestone.Bonus,
+                Reason = isHidden
+                    ? $"🎉 解锁隐藏成就: {def.Name}"
+                    : $"🎉 解锁成就: {def.Name} - {milestone.Title}",
+                Type = "Reward",
+                Notes = isHidden ? "隐藏成就奖励" : "成就奖励",
+                UserId = effectiveUserId,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+        }
     }
 
-    // 兼容旧调用：现在统一执行幂等的全量重算
+    private static List<MilestoneDto> ReadMilestones(AchievementDefinition def)
+        => JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _jsonOptions) ?? new();
+
+    // Compatibility entry points share the same transactional recalculation.
     public Task CheckAndUnlockAchievementsAsync(string reason, string? userId = null)
         => RecalculateAchievementsAsync(userId);
 
     public Task CheckHiddenAchievementsAsync(string? userId = null)
         => RecalculateAchievementsAsync(userId);
-
-    private async Task RecalculateHiddenAchievementsAsync(string userId)
-    {
-        var hiddenDefs = await _context.AchievementDefinitions
-            .Where(a => a.IsActive && a.IsHidden)
-            .OrderBy(a => a.SortOrder)
-            .ToListAsync();
-
-        foreach (var def in hiddenDefs)
-        {
-            var alreadyUnlocked = await _context.PlayerAchievements
-                .AnyAsync(p => p.AchievementId == def.AchievementId
-                    && p.UserId == userId
-                    && p.LastMilestoneIndex >= 0);
-
-            if (alreadyUnlocked)
-            {
-                continue;
-            }
-
-            if (!await EvaluateHiddenTriggerAsync(def.AchievementId, userId))
-            {
-                continue;
-            }
-
-            var milestones = JsonSerializer.Deserialize<List<MilestoneDto>>(def.MilestonesJson, _jsonOptions) ?? new();
-            if (milestones.Count == 0)
-            {
-                continue;
-            }
-
-            _context.PlayerAchievements.Add(new PlayerAchievement
-            {
-                AchievementId = def.AchievementId,
-                Name = def.Name,
-                CurrentCount = 1,
-                LastMilestoneIndex = 0,
-                UserId = userId,
-                CreatedAt = DateTimeOffset.UtcNow
-            });
-
-            _context.StarRecords.Add(new StarRecord
-            {
-                Date = DateTimeOffset.UtcNow,
-                StarCount = milestones[0].Bonus,
-                Reason = $"🎉 解锁隐藏成就: {def.Name}",
-                Type = "Reward",
-                Notes = "隐藏成就奖励",
-                UserId = userId,
-                CreatedAt = DateTimeOffset.UtcNow
-            });
-
-            await _context.SaveChangesAsync();
-            _logger.LogInformation("解锁隐藏成就: {Name}", def.Name);
-        }
-    }
 
     private async Task<bool> EvaluateHiddenTriggerAsync(string achievementId, string userId)
     {

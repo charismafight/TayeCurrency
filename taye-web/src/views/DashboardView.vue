@@ -1,93 +1,73 @@
 <template>
-  <div class="dashboard-container">
+  <NativeCommandCenter v-if="isNativeAndroid" />
+  <div v-else class="dashboard-container">
     <section class="section-hero">
-      <HeroProfile :data="heroData" @view-achievements="() => { }" @view-crafting="() => { }"
-        @refresh-data="handleRefresh" />
+      <HeroProfile v-if="heroData" :data="heroData" @view-crafting="scrollToCrafting" @refresh-data="handleRefresh" />
+      <p v-else-if="!hasReadErrors" role="status">正在加载资料…</p>
+      <div v-if="hasReadErrors" role="alert" class="notice">
+        部分首页数据加载失败。
+        <n-button size="small" @click="handleRefresh">重试</n-button>
+      </div>
+      <RouterLink to="/records?new=1" class="quick-record">快速记一笔</RouterLink>
     </section>
 
-    <!-- 中部：今日任务 + 合成台 -->
+    <StatsStrip v-if="statistics" :stats="statistics" />
     <section class="section-main">
-      <div class="main-left">
-        <DailyTasks :data="tasksData" />
-      </div>
-      <div class="main-right">
-        <RecipeBook :items="craftingData" />
+      <DailyTasks v-if="tasksData" :data="tasksData" />
+      <div ref="crafting">
+        <RecipeBook :key="refreshCount" />
       </div>
     </section>
-
-    <!-- 底部 -->
     <section class="section-bottom">
-      <div class="bottom-left">
-        <ActivityTimeline />
-      </div>
-      <div class="bottom-right">
-        <AchievementWall :achievements="achievementData" />
-      </div>
+      <ActivityTimeline :key="refreshCount" />
+      <AchievementWall :key="refreshCount" />
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
+import { Capacitor } from '@capacitor/core'
+import NativeCommandCenter from '@/components/dashboard/NativeCommandCenter.vue'
+import { registerTayeReadRefresh } from '@/platform/tayeShell'
 import HeroProfile from '@/components/dashboard/HeroProfile.vue'
 import DailyTasks from '@/components/dashboard/DailyTasks.vue'
 import AchievementWall from '@/components/dashboard/AchievementWall.vue'
 import ActivityTimeline from '@/components/dashboard/ActivityTimeline.vue'
 import RecipeBook from '@/components/dashboard/RecipeBook.vue'
-import type { HeroProfileData, Achievement, TasksData, CraftingItem } from '@/types/dashboard'
+import StatsStrip from '@/components/dashboard/StatsStrip.vue'
+import type { HeroProfileData, StarStatistics, TasksData } from '@/types/dashboard'
 import { dashboardApi } from '@/services/api'
 
-const heroData = ref<HeroProfileData>({
-  playerName: 'Taye',
-  avatarUrl: '',
-  starBalance: 0,
-  yesterdayBalance: 0,
-  weeklyEarned: 0,
-  weeklySpent: 0,
-  weeklyPunished: 0,
-  rank: '🌱初入世界',
-  nextRank: '🔥勇敢探险家',
-  expPercent: 0,
-  totalStars: 0
-})
+const isNativeAndroid = Capacitor.getPlatform() === 'android'
+const heroData = ref<HeroProfileData>()
+const tasksData = ref<TasksData>()
+const statistics = ref<StarStatistics>()
+const crafting = ref<HTMLElement>()
+const refreshCount = ref(0)
+const hasReadErrors = ref(false)
+let loadSequence = 0
 
-const tasksData = ref<TasksData>({
-  date: '',
-  tasks: [],
-  allCompleted: false,
-  bonusStars: 1,
-  bonusEarned: false
-})
-
-const loadTasks = async () => {
-  try {
-    const data = await dashboardApi.getTasks()
-    tasksData.value = data
-  } catch (error) {
-    console.error('加载任务数据失败:', error)
-  }
+function scrollToCrafting() {
+  crafting.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-const achievementData = ref<Achievement[]>([])
-const craftingData = ref<CraftingItem[]>([])
-
-const loadProfile = async () => {
-  try {
-    const data = await dashboardApi.getProfile()
-    heroData.value = data
-  } catch (error) {
-    console.error('加载资料卡数据失败:', error)
-  }
+async function handleRefresh() {
+  const ticket = ++loadSequence
+  if (ticket > 1) refreshCount.value += 1
+  const [profile, tasks, stats] = await Promise.allSettled([
+    dashboardApi.getProfile(), dashboardApi.getTasks(), dashboardApi.getStatistics(),
+  ])
+  if (ticket !== loadSequence) return
+  if (profile.status === 'fulfilled') heroData.value = profile.value
+  if (tasks.status === 'fulfilled') tasksData.value = tasks.value
+  if (stats.status === 'fulfilled') statistics.value = stats.value
+  hasReadErrors.value = [profile, tasks, stats].some(result => result.status === 'rejected')
 }
 
-const handleRefresh = () => {
-  window.location.reload()
-}
-
-onMounted(() => {
-  loadProfile()
-  loadTasks()
-})
+const stopReconnect = isNativeAndroid ? undefined : registerTayeReadRefresh(handleRefresh)
+onMounted(() => { if (!isNativeAndroid) void handleRefresh() })
+onUnmounted(() => { stopReconnect?.(); loadSequence += 1 })
 </script>
 
 <style scoped>
@@ -99,50 +79,16 @@ onMounted(() => {
   overflow-x: hidden;
   margin: 0 auto;
 }
-
-.section-hero {
-  margin-bottom: 24px;
-}
-
-.section-main {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 20px;
-  margin-bottom: 24px;
-}
-
-.section-bottom {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 20px;
-}
-
+.section-hero { margin-bottom: 16px; }
+.quick-record { color: #9fd8ff; display: inline-block; padding: 10px 0; }
+.notice { color: #fda4af; }
+.section-main, .section-bottom { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; }
+.section-main { margin-bottom: 24px; }
 @media (max-width: 992px) {
-  .section-main {
-    grid-template-columns: 1fr;
-  }
-
-  .section-bottom {
-    grid-template-columns: 1fr;
-  }
+  .section-main, .section-bottom { grid-template-columns: minmax(0, 1fr); }
 }
-
 @media (max-width: 600px) {
-  .dashboard-container {
-    padding: 12px;
-  }
-
-  .section-hero {
-    margin-bottom: 16px;
-  }
-
-  .section-main {
-    gap: 16px;
-    margin-bottom: 16px;
-  }
-
-  .section-bottom {
-    gap: 16px;
-  }
+  .dashboard-container { padding: 12px; }
+  .section-main, .section-bottom { gap: 16px; }
 }
 </style>
