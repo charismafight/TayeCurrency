@@ -52,9 +52,9 @@ jobs:
         name: Read deployed baselines and classify
         env:
           RELEASE_MODE: ${{ inputs.release || 'auto' }}
-          TAYE_DEPLOY_HOST: ${{ vars.TAYE_DEPLOY_HOST }}
-          TAYE_DEPLOY_PORT: ${{ vars.TAYE_DEPLOY_PORT }}
-          TAYE_DEPLOY_USER: ${{ vars.TAYE_DEPLOY_USER }}
+          TAYE_DEPLOY_HOST: ${{ secrets.TAYE_DEPLOY_HOST }}
+          TAYE_DEPLOY_PORT: ${{ secrets.TAYE_DEPLOY_PORT }}
+          TAYE_DEPLOY_USER: ${{ secrets.TAYE_DEPLOY_USER }}
           TAYE_DEPLOY_PRIVATE_KEY: ${{ secrets.TAYE_DEPLOY_PRIVATE_KEY }}
           TAYE_DEPLOY_KNOWN_HOSTS: ${{ secrets.TAYE_DEPLOY_KNOWN_HOSTS }}
         run: |
@@ -237,9 +237,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WANT_API: ${{ needs.production-plan.outputs.api }}
           WANT_WEB: ${{ needs.production-plan.outputs.web }}
-          TAYE_DEPLOY_HOST: ${{ vars.TAYE_DEPLOY_HOST }}
-          TAYE_DEPLOY_PORT: ${{ vars.TAYE_DEPLOY_PORT }}
-          TAYE_DEPLOY_USER: ${{ vars.TAYE_DEPLOY_USER }}
+          TAYE_DEPLOY_HOST: ${{ secrets.TAYE_DEPLOY_HOST }}
+          TAYE_DEPLOY_PORT: ${{ secrets.TAYE_DEPLOY_PORT }}
+          TAYE_DEPLOY_USER: ${{ secrets.TAYE_DEPLOY_USER }}
           TAYE_DEPLOY_PRIVATE_KEY: ${{ secrets.TAYE_DEPLOY_PRIVATE_KEY }}
           TAYE_DEPLOY_KNOWN_HOSTS: ${{ secrets.TAYE_DEPLOY_KNOWN_HOSTS }}
         run: |
