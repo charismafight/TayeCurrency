@@ -11,6 +11,7 @@ export interface HeroProfileData {
   nextRank: string
   expPercent: number
   totalStars: number
+  levelNumber: number
 }
 
 // 挑战
@@ -91,7 +92,7 @@ export interface Achievement {
   id: string
   name: string
   icon: string
-  category: '学业' | '生活' | '校园'  // 明确字面量类型
+  category: string
   currentCount: number
   milestones: Milestone[]
   unlockedMilestoneIndex: number
@@ -99,4 +100,11 @@ export interface Achievement {
   isHidden: boolean
   nextMilestoneTitle: string | null
   nextMilestoneCount: number | null
+}
+
+export interface StarStatistics {
+  currentBalance: number
+  totalSpend: number
+  gameMinutes: number
+  recentDays?: { date: string; gain: number; spend: number; net: number }[]
 }

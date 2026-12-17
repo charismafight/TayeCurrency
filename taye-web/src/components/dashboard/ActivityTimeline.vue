@@ -42,12 +42,18 @@
       <span style="color: #94a3b8; font-size: 13px;">第 {{ page }} / {{ totalPages }} 页</span>
       <n-button size="small" :disabled="page >= totalPages" @click="loadData(page + 1)">下一页</n-button>
     </div>
+    <n-modal v-model:show="showPhoto">
+      <n-card title="历史照片" style="width: min(90vw, 40rem)" closable @close="showPhoto = false">
+        <TayeStoredImage v-if="showPhoto && photoUrl" :path="photoUrl" alt="历史记录照片" image-class="timeline-photo" />
+      </n-card>
+    </n-modal>
   </n-card>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
 import { dashboardApi } from '@/services/api'
+import TayeStoredImage from '@/components/common/TayeStoredImage.vue'
 import type { ActivityItem } from '@/types/dashboard'
 
 
@@ -78,7 +84,7 @@ const groupedItems = computed(() => {
   const map = new Map<string, ActivityItem[]>()
 
   for (const item of items.value) {
-    const dateKey = new Date(item.date).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })
+    const dateKey = new Date(item.date).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'short', day: 'numeric' })
     if (!map.has(dateKey)) map.set(dateKey, [])
     map.get(dateKey)!.push(item)
   }
@@ -91,7 +97,7 @@ const groupedItems = computed(() => {
 
 const formatTime = (dateStr: string) => {
   const d = new Date(dateStr)
-  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  return d.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit' })
 }
 
 
@@ -121,8 +127,12 @@ const getStarClass = (count: number) => {
   return 'star-zero'
 }
 
+const showPhoto = ref(false)
+const photoUrl = ref<string>()
+
 const viewPhoto = (path: string) => {
-  window.open(path, '_blank')
+  photoUrl.value = path
+  showPhoto.value = true
 }
 
 watch(filter, () => {
@@ -256,4 +266,5 @@ onMounted(() => loadData())
     font-size: 13px;
   }
 }
+:deep(.timeline-photo) { max-height: 70vh; }
 </style>

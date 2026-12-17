@@ -29,7 +29,7 @@ const availableImages = computed(() => {
 
 const currentSrc = computed(() => {
   const available = availableImages.value
-  if (available.length === 0) return '/default-avatar.png'
+  if (available.length === 0) return import.meta.env.BASE_URL + 'avatar/taye.svg'
   return available[currentIndex.value] || available[0]
 })
 
@@ -48,7 +48,7 @@ const next = () => {
 
 const handleImageError = (e: Event) => {
   const img = e.target as HTMLImageElement
-  failedImages.value.add(img.src)
+  failedImages.value.add(img.getAttribute('src') || currentSrc.value || '')
 }
 
 const startAutoPlay = () => {

@@ -1,0 +1,254 @@
+name: Taye CI/CD
+
+on:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "auto: only changed targets; full: one-time bootstrap/re-baseline"
+        type: choice
+        options: [auto, full]
+        default: auto
+        required: true
+
+permissions:
+  contents: read
+
+# Keep one main run in flight; pending runs may be replaced. Always reconcile
+# the newest run against actual per-component production state, never push.before.
+concurrency:
+  group: taye-ci-${{ github.ref == 'refs/heads/main' && 'production-main' || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  production-plan:
+    name: Determine live Web/API changes
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.TAYE_AUTO_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    outputs:
+      web: ${{ steps.scope.outputs.web }}
+      api: ${{ steps.scope.outputs.api }}
+      check_web: ${{ steps.scope.outputs.check_web }}
+      check_api: ${{ steps.scope.outputs.check_api }}
+      check_android: ${{ steps.scope.outputs.check_android }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm candidate is current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - id: scope
+        name: Read deployed baselines and classify
+        env:
+          RELEASE_MODE: ${{ inputs.release || 'auto' }}
+          TAYE_DEPLOY_HOST: ${{ vars.TAYE_DEPLOY_HOST }}
+          TAYE_DEPLOY_PORT: ${{ vars.TAYE_DEPLOY_PORT }}
+          TAYE_DEPLOY_USER: ${{ vars.TAYE_DEPLOY_USER }}
+          TAYE_DEPLOY_PRIVATE_KEY: ${{ secrets.TAYE_DEPLOY_PRIVATE_KEY }}
+          TAYE_DEPLOY_KNOWN_HOSTS: ${{ secrets.TAYE_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          bash scripts/ci/remote.sh status > "$RUNNER_TEMP/taye-live-status"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$RELEASE_MODE" == full ]]; then
+            printf '%s\n' web=true api=true check_web=true check_api=true check_android=true >> "$GITHUB_OUTPUT"
+          else
+            python3 -B scripts/ci/classify_release.py "$GITHUB_SHA" --host-status "$RUNNER_TEMP/taye-live-status" >> "$GITHUB_OUTPUT"
+          fi
+
+  verify-workflow:
+    name: Deployment path selection and packaging tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s scripts/ci -p 'test_*.py'
+      - run: python3 -B -m unittest discover -s scripts/promotion -p 'test_*.py'
+
+  api:
+    name: API build and tests
+    needs: production-plan
+    if: >-
+      always() && !cancelled() &&
+      (needs.production-plan.result != 'success' || needs.production-plan.outputs.check_api == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DOTNET_NOLOGO: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.318"
+      - run: dotnet restore Taye.WebAPI.Tests/Taye.WebAPI.Tests.csproj
+      - run: dotnet build Taye.WebAPI/Taye.WebAPI.csproj -c Release --no-restore -p:UseAppHost=false
+      - run: dotnet test Taye.WebAPI.Tests/Taye.WebAPI.Tests.csproj -c Release --no-restore -p:UseAppHost=false
+      - name: Package tested API binaries
+        if: needs.production-plan.outputs.api == 'true'
+        run: |
+          dotnet publish Taye.WebAPI/Taye.WebAPI.csproj -c Release --no-build --no-restore --self-contained false -p:UseAppHost=false -o "$RUNNER_TEMP/taye-api"
+          python3 -B scripts/promotion/package_candidate.py --target api --api "$RUNNER_TEMP/taye-api" --schema-root Taye.WebAPI/Migrations --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/api/taye-api.zip"
+      - uses: actions/upload-artifact@v4
+        if: needs.production-plan.outputs.api == 'true'
+        with:
+          name: taye-api-${{ github.sha }}
+          path: ${{ runner.temp }}/api/taye-api.zip*
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  web:
+    name: Web type check, build and browser tests
+    needs: production-plan
+    if: >-
+      always() && !cancelled() &&
+      (needs.production-plan.result != 'success' || needs.production-plan.outputs.check_web == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: taye-web
+    env:
+      VITE_API_BASE_URL: /api
+      VITE_RELEASE_SHA: ${{ needs.production-plan.outputs.web == 'true' && github.sha || '' }}
+      TAYE_BROWSER_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+          cache: npm
+          cache-dependency-path: taye-web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm test
+      - name: Package tested Web dist
+        if: needs.production-plan.outputs.web == 'true'
+        working-directory: .
+        run: python3 -B scripts/promotion/package_candidate.py --target web --web taye-web/dist --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/web/taye-web.zip"
+      - uses: actions/upload-artifact@v4
+        if: needs.production-plan.outputs.web == 'true'
+        with:
+          name: taye-web-${{ github.sha }}
+          path: ${{ runner.temp }}/web/taye-web.zip*
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  android:
+    name: Android build and JVM tests
+    needs: production-plan
+    if: >-
+      always() && !cancelled() &&
+      (needs.production-plan.result != 'success' || needs.production-plan.outputs.check_android == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: taye-web
+    env:
+      VITE_API_BASE_URL: https://taye-ci.invalid/api
+      VITE_ANDROID_SMOKE: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+          cache: npm
+          cache-dependency-path: taye-web/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install SDK used by the Android project
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" || ! -x "$ANDROID_HOME/build-tools/37.0.0/aapt" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install "platforms;android-37.0" "build-tools;37.0.0"
+          fi
+      - run: npm ci
+      - run: npm run android:sync
+      - name: Build and test with an ephemeral debug key
+        working-directory: taye-web/android
+        run: bash ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+
+  promote:
+    name: Deploy selected Web/API targets
+    needs: [production-plan, verify-workflow, api, web, android]
+    if: >-
+      always() && !cancelled() &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.TAYE_AUTO_DEPLOY_ENABLED == 'true' &&
+      needs.production-plan.result == 'success' &&
+      needs.verify-workflow.result == 'success' &&
+      (needs.production-plan.outputs.web == 'true' || needs.production-plan.outputs.api == 'true') &&
+      (needs.production-plan.outputs.check_api != 'true' || needs.api.result == 'success') &&
+      (needs.production-plan.outputs.check_web != 'true' || needs.web.result == 'success') &&
+      (needs.production-plan.outputs.check_android != 'true' || needs.android.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: needs.production-plan.outputs.api == 'true'
+        with:
+          name: taye-api-${{ github.sha }}
+          path: ${{ runner.temp }}/release/api
+      - uses: actions/download-artifact@v4
+        if: needs.production-plan.outputs.web == 'true'
+        with:
+          name: taye-web-${{ github.sha }}
+          path: ${{ runner.temp }}/release/web
+      - name: Verify artifacts before first production change
+        env:
+          WANT_API: ${{ needs.production-plan.outputs.api }}
+          WANT_WEB: ${{ needs.production-plan.outputs.web }}
+        run: |
+          for target in api web; do
+            if [[ "$target" == api && "$WANT_API" != true || "$target" == web && "$WANT_WEB" != true ]]; then continue; fi
+            archive="$RUNNER_TEMP/release/$target/taye-$target.zip"
+            IFS=' ' read -r expected filename < "$archive.sha256"
+            measured="$(sha256sum -- "$archive")"
+            [[ "$expected" =~ ^[0-9a-f]{64}$ && "$filename" == "taye-$target.zip" && "${measured%% *}" == "$expected" ]]
+          done
+      - name: Promote API, then Web if selected
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT_API: ${{ needs.production-plan.outputs.api }}
+          WANT_WEB: ${{ needs.production-plan.outputs.web }}
+          TAYE_DEPLOY_HOST: ${{ vars.TAYE_DEPLOY_HOST }}
+          TAYE_DEPLOY_PORT: ${{ vars.TAYE_DEPLOY_PORT }}
+          TAYE_DEPLOY_USER: ${{ vars.TAYE_DEPLOY_USER }}
+          TAYE_DEPLOY_PRIVATE_KEY: ${{ secrets.TAYE_DEPLOY_PRIVATE_KEY }}
+          TAYE_DEPLOY_KNOWN_HOSTS: ${{ secrets.TAYE_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          for target in api web; do
+            if [[ "$target" == api && "$WANT_API" != true || "$target" == web && "$WANT_WEB" != true ]]; then continue; fi
+            current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+            if [[ "$current" != "$GITHUB_SHA" ]]; then
+              echo "::error::Main moved; this release is stale. The next run will reconcile live component baselines."
+              exit 1
+            fi
+            bash scripts/ci/remote.sh promote "$target" "$RUNNER_TEMP/release/$target/taye-$target.zip"
+          done

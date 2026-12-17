@@ -19,7 +19,7 @@
               <AvatarCarousel :images="avatarList" alt="Taye 头像" :interval="5000" />
               <div class="level-badge">
                 <span class="level-icon">⚡</span>
-                <span class="level-number">{{ currentLevel }}</span>
+                <span class="level-number">{{ data.levelNumber }}</span>
               </div>
             </div>
             <div class="rank-badge">{{ data.rank }}</div>
@@ -104,7 +104,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import type { HeroProfileData } from '@/types/dashboard'
 import AvatarCarousel from '@/components/common/AvatarCarousel.vue'
 import router from '@/router';
@@ -113,17 +113,7 @@ const props = defineProps<{
   data: HeroProfileData
 }>()
 
-const avatarList = [
-  '/avatar/taye_1.jpg',
-  '/avatar/taye_2.jpg',
-  '/avatar/taye_3.jpg',
-  '/avatar/taye_4.jpg',
-  '/avatar/taye_5.jpg',
-  '/avatar/taye_6.jpg',
-  '/avatar/taye_7.jpg',
-  '/avatar/taye_8.jpg',
-  '/avatar/taye_9.jpg',
-]
+const avatarList = [import.meta.env.BASE_URL + 'avatar/taye.svg']
 
 const emit = defineEmits<{
   (e: 'viewAchievements'): void
@@ -134,17 +124,6 @@ const emit = defineEmits<{
 const handleViewAchievements = () => {
   router.push('/achievements')
 }
-
-// ===== 等级计算 =====
-const currentLevel = computed(() => {
-  const total = props.data.totalStars
-  if (total < 50) return 1
-  if (total < 150) return 2
-  if (total < 300) return 3
-  if (total < 500) return 4
-  if (total < 800) return 5
-  return 66
-})
 
 // ===== 问候语 =====
 const greetingText = computed(() => {
@@ -159,10 +138,9 @@ const greetingText = computed(() => {
 })
 
 // ===== 今日 vs 昨日 =====
-const todayBalance = ref(props.data.starBalance)
+
 
 const dayDiff = computed(() => {
-  console.log(props.data)
   return props.data.starBalance - props.data.yesterdayBalance
 })
 
@@ -183,14 +161,16 @@ const dayDiffClass = computed(() => {
 // ===== 数字动画 =====
 const animatedBalance = ref(props.data.starBalance)
 const changeDirection = ref<'up' | 'down' | null>(null)
-const isAnimating = ref(false)
+let frame: number | undefined
+let clearDirection: ReturnType<typeof setTimeout> | undefined
 
 const easeOutCubic = (t: number): number => {
   return 1 - Math.pow(1 - t, 3)
 }
 
 const animateNumber = (from: number, to: number, duration: number = 1200) => {
-  if (isAnimating.value) return
+  if (frame !== undefined) cancelAnimationFrame(frame)
+  if (clearDirection !== undefined) clearTimeout(clearDirection)
   const diff = to - from
   if (diff === 0) {
     animatedBalance.value = to
@@ -199,7 +179,7 @@ const animateNumber = (from: number, to: number, duration: number = 1200) => {
   }
 
   changeDirection.value = diff > 0 ? 'up' : 'down'
-  isAnimating.value = true
+
 
   const startTime = performance.now()
 
@@ -211,45 +191,24 @@ const animateNumber = (from: number, to: number, duration: number = 1200) => {
     animatedBalance.value = Math.round(currentValue)
 
     if (progress < 1) {
-      requestAnimationFrame(update)
+      frame = requestAnimationFrame(update)
     } else {
       animatedBalance.value = to
-      isAnimating.value = false
-      setTimeout(() => {
+      frame = undefined
+      clearDirection = setTimeout(() => {
         changeDirection.value = null
       }, 800)
     }
   }
 
-  requestAnimationFrame(update)
+  frame = requestAnimationFrame(update)
 }
 
-// ===== 监听数据变化 =====
-watch(
-  () => props.data.starBalance,
-  (newVal, oldVal) => {
-    if (oldVal === undefined) {
-      animatedBalance.value = newVal
-      todayBalance.value = newVal
-      return
-    }
-    if (newVal !== oldVal) {
-      todayBalance.value = newVal
-      animateNumber(oldVal, newVal)
-    }
-  },
-  { immediate: true }
-)
-
-// ===== 页面加载时：从昨日余额滚动到今日余额 =====
-onMounted(() => {
-  const from = props.data.yesterdayBalance
-  const to = props.data.starBalance
-  animatedBalance.value = from
-  todayBalance.value = to
-  setTimeout(() => {
-    animateNumber(from, to, 1500)
-  }, 300)
+watch(() => props.data.starBalance, newVal => animateNumber(animatedBalance.value, newVal))
+onMounted(() => animateNumber(props.data.yesterdayBalance, props.data.starBalance))
+onUnmounted(() => {
+  if (frame !== undefined) cancelAnimationFrame(frame)
+  if (clearDirection !== undefined) clearTimeout(clearDirection)
 })
 </script>
 

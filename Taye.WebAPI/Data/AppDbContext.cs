@@ -17,6 +17,7 @@ public class AppDbContext : DbContext
     public DbSet<TaskCompletion> TaskCompletions { get; set; }
     public DbSet<AchievementDefinition> AchievementDefinitions { get; set; }
     public DbSet<PlayerAchievement> PlayerAchievements { get; set; }
+    public DbSet<AchievementRewardGrant> AchievementRewardGrants { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -96,6 +97,9 @@ public class AppDbContext : DbContext
             entity.HasIndex(e => new { e.AchievementId, e.UserId }).IsUnique();
             entity.HasIndex(e => e.UserId);
         });
+
+        modelBuilder.Entity<AchievementRewardGrant>()
+            .HasKey(e => new { e.UserId, e.AchievementId, e.MilestoneIndex });
 
         // 种子数据：初始化默认模板
         var fixedDate = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc);

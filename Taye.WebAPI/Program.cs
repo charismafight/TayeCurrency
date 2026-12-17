@@ -4,18 +4,15 @@ using Scalar.AspNetCore;
 using Taye.WebAPI.Data;
 using Taye.WebAPI.Services;
 
-var builder = WebApplication.CreateBuilder(args);
-
-builder.Services.AddCors(options =>
+if (args is ["--create-family-password-hash"])
 {
-    options.AddDefaultPolicy(
-            b =>
-            {
-                b.AllowAnyOrigin()
-                .AllowAnyHeader()
-                .AllowAnyMethod();
-            });
-});
+    FamilyPasswordPrompt.Run();
+    return;
+}
+
+var builder = WebApplication.CreateBuilder(args);
+var familyAccess = FamilyAccess.Read(builder.Configuration);
+familyAccess.AddServices(builder.Services);
 
 builder.Services.AddControllers().AddJsonOptions(options =>
     {
@@ -36,7 +33,7 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(connectionString);
 
     // 开发环境显示 SQL 语句
-    if (builder.Environment.IsDevelopment())
+    if (!familyAccess.Enabled && builder.Environment.IsDevelopment())
     {
         options.EnableSensitiveDataLogging();
         options.EnableDetailedErrors();
@@ -56,24 +53,23 @@ builder.Services.AddScoped<ITimeZoneService, TimeZoneService>();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
+familyAccess.UseRequestPipeline(app);
+
+if (!familyAccess.Enabled)
 {
-    app.MapOpenApi();
+    if (app.Environment.IsDevelopment())
+        app.MapOpenApi();
+    app.MapScalarApiReference();
+    app.UseHttpsRedirection();
 }
 
-//// 配置静态文件服务
-app.UseStaticFiles(); // 这会让 wwwroot 目录下的文件可访问
-app.MapScalarApiReference();
-app.UseCors();
-app.UseHttpsRedirection();
+app.UseStaticFiles();
+app.UseAuthorization();
+app.MapControllers();
 app.MapFallbackToFile("index.html");
 
-app.UseAuthorization();
-
-app.MapControllers();
-
-if (app.Environment.IsDevelopment())
+// Secure mode never applies schema changes on startup.
+if (!familyAccess.Enabled && app.Environment.IsDevelopment())
 {
     using var scope = app.Services.CreateScope();
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();

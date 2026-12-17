@@ -39,3 +39,14 @@ __screenshots__/
 *.timestamp-*-*.mjs
 
 .env
+
+# Android mode assets and local signing
+/dist-android/
+*.jks
+*.keystore
+/keystore.properties
+/android/keystore.properties
+
+# Local browser fixtures and Android tooling cache
+/tests/.temp/
+/android/.kotlin/
